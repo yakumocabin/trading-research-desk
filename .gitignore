@@ -1,0 +1,22 @@
+# Your own data, never uploaded: the desk's access token, saved model keys and Claude token, org settings,
+# coverage, chats and tasks. The desk creates this folder on first start.
+data/
+# Research runs, generated reports and backups.
+runs/
+backups/
+# Local overrides (config.example.toml holds the defaults).
+config.toml
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+# Local tool settings and secrets
+.claude/settings.local.json
+.env
+.env.*
+*.log
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
