@@ -1,0 +1,565 @@
+// pages.js — overview, coverage project, organisation, performance, repository, new-research dialog.
+import {
+  S, $, $$, esc, md, inl, plain, I, orb, ACT, api, tryApi, post, put, patch, del, toast, hm, dt, md_, pct, num, pos, vendorOf,
+  dialog, closeDialog, confirmBox, ratingCls, fairText, STATUS_ZH, VEND, webUrl, srcTitle,
+} from "./core.js";
+import { setTop, pollGlobal, loadQuota } from "./shell.js";
+
+// After anything that can change which sources work, refresh the sidebar's count and its quota panel together.
+const syncSide = () => Promise.all([pollGlobal(), loadQuota().catch(() => {})]);
+
+const view = () => $("#view");
+const ratingPill = (r) => (r ? `<span class="rp ${ratingCls(r)}">${esc(r)}</span>` : "");
+
+// ======================================================================================== overview
+export async function home() {
+  setTop({ crumbs: [{ t: "研究部" }, { t: "总览" }] });
+  const [pr, inbox] = await Promise.all([tryApi("/api/projects"), tryApi("/api/inbox").catch(() => null)]);
+  const projects = (pr && pr.projects) || [];
+  const items = (inbox && inbox.items) || [];
+  view().innerHTML = `<div class="page">
+    <h1>总览</h1>
+    <p class="lede">每个覆盖项目是一只股票或一个主题；每做一次研究，就多一个版本。研究和写作由 Claude 担任，复核由另一家模型担任，执行端（Codex）只写代码、跑计算。</p>
+    <div class="toolbar" style="margin-top:18px"><button class="btn dark" data-act="new-research">${I.plus}新研究</button><div class="grow"></div></div>
+    ${items.length ? `<div class="seclabel">需要你 · ${items.length}</div><div class="card inbox">${items.map(inboxItem).join("")}</div>` : ""}
+    <div class="seclabel">覆盖 · ${projects.length}</div>
+    ${projects.length ? `<div class="cards3">${projects.map(projectCard).join("")}</div>` : `<div class="empty">还没有覆盖项目。点“新研究”，输入代码（如 600036.SS、0700.HK、AAPL）开始。</div>`}
+  </div>`;
+}
+
+function projectCard(p) {
+  const l = p.latest || {};
+  return `<div class="card pcard" data-act="go" data-href="#/p/${esc(p.id)}">
+    <div style="display:flex;align-items:flex-start;gap:10px"><div style="flex:1;min-width:0"><div class="pn">${esc(p.name || p.symbol)}</div>
+      <div class="ps">${esc(p.symbol || "")} · ${esc(p.kind || "")}${p.status === "paused" ? " · 暂停" : ""} · ${p.runs || 0} 个版本</div></div>
+      ${l.rating ? `<span class="rating" style="font-size:20px">${esc(l.rating)}</span>` : ""}</div>
+    ${l.one_liner ? `<div class="pl">${inl(l.one_liner)}</div>` : ""}
+    <div class="pr">${l.fair_value ? `<span class="muted">价值区间 ${esc(fairText(l.fair_value))}</span>` : ""}${l.price ? `<span class="muted">· 研究时 ${num(l.price)}</span>` : ""}
+      <span style="flex:1"></span>${p.working ? `<span class="pill" style="height:26px"><span class="dot ok pulse"></span>工作中</span>` : ""}${p.needs_you ? `<span class="pill gold" style="height:26px">${p.needs_you} 件需要你</span>` : ""}
+      ${l.status && !p.working ? `<span class="muted" style="font-size:13px">${esc(STATUS_ZH[l.status] || l.status)} · ${esc(md_(l.date || ""))}</span>` : ""}</div>
+  </div>`;
+}
+
+export function inboxItem(it) {
+  const IC = { gate: I.flag, blocked: I.alert, tasks: I.bolt, rework: I.alert, hold: I.flag, trigger: I.bolt, failed: I.alert, interrupted: I.clock };
+  return `<div class="it"><span class="ic ${esc(it.kind)}">${IC[it.kind] || I.flag}</span><div class="bd">
+    <div class="tt">${it.project_name ? `<b>${esc(it.project_name)}</b> · ` : ""}${inl(it.title || "")}</div>
+    ${it.detail ? `<div class="dd">${inl(it.detail)}</div>` : ""}
+    <div class="aa">${(it.actions || []).map((a, i) => `<button class="btn xs ${i === 0 ? "dark" : ""}" data-act="inbox-do" data-id="${esc(it.id)}" data-i="${i}">${esc(a.label)}</button>`).join("")}
+      ${it.run ? `<a class="btn xs" href="#/r/${esc(it.run)}">打开</a>` : ""}</div></div>
+    <span class="muted" style="font-size:12.5px">${esc(dt(it.t))}</span></div>`;
+}
+
+ACT["inbox-do"] = async (el) => {
+  const it = ((S.inbox && S.inbox.items) || []).find((x) => x.id === el.dataset.id);
+  const a = it && (it.actions || [])[Number(el.dataset.i)];
+  if (!a) return;
+  if (a.url && a.url.startsWith("#")) { location.hash = a.url; return; }
+  if (!a.url || !a.url.startsWith("/api/")) return;
+  if (a.confirm && !(await confirmBox(a.label, esc(a.confirm), a.label))) return;
+  await api(a.url, { method: a.method || "POST", body: a.body || {} });
+  toast(`${a.label}：已执行`);
+  await pollGlobal();
+  window.dispatchEvent(new Event("rd:refresh"));
+  if (S.route.name === "home") home();
+};
+ACT.go = (el) => { location.hash = el.dataset.href; };
+
+// ======================================================================================== coverage project
+export async function project(pid) {
+  const p = await api(`/api/projects/${encodeURIComponent(pid)}`);
+  setTop({
+    crumbs: [{ t: "覆盖", href: "#/" }, { t: p.name || p.symbol }],
+    status: p.sample || p.kind === "沙盒" ? `<span class="pill ghost">${p.kind === "沙盒" ? "沙盒" : "样例数据"}</span>` : "",
+  });
+  const runs = p.runs || [];
+  const last = runs.find((r) => r.result && r.result.rating) || runs[0];
+  const res = (last && last.result) || {};
+  const plan = res.plan || {};
+  const trig = p.triggers || [];
+  const ov = p.holders || {};
+  view().innerHTML = `<div class="page">
+    <div style="display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap">
+      <div style="flex:1;min-width:300px"><h1 style="margin-bottom:2px">${esc(p.name || p.symbol)}</h1>
+        <div class="muted">${esc(p.symbol || "")} · ${esc(p.kind || "")} · ${p.status === "paused" ? "已暂停" : "覆盖中"} · ${runs.length} 个版本</div></div>
+      <button class="btn" data-act="proj-pause" data-id="${esc(p.id)}" data-st="${esc(p.status)}">${p.status === "paused" ? "恢复覆盖" : "暂停覆盖"}</button>
+      <button class="btn dark" data-act="new-research" data-project="${esc(p.id)}" data-symbol="${esc(p.symbol || "")}">${I.plus}新一轮研究</button>
+    </div>
+    <div class="seclabel">最新结论${last ? ` · ${esc(md_(last.created))} 版本` : ""}</div>
+    ${last ? `<div class="cards2">
+      <div class="card">
+        <div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap">${res.rating ? `<span class="rating" style="font-size:34px">${esc(res.rating)}<small>${esc(res.rating_en || "")}</small></span>` : `<span class="muted">${esc(STATUS_ZH[last.status] || last.status)}</span>`}
+          <span class="muted">价值区间 ${esc(fairText(res.fair_value, " 元"))}</span>${last.price ? `<span class="muted">· 研究时价格 ${num(last.price)}</span>` : ""}</div>
+        ${res.one_liner ? `<div style="font-family:var(--serif);font-size:16px;line-height:1.75;margin-top:12px">${inl(res.one_liner)}</div>` : ""}
+        <div style="display:flex;gap:8px;margin-top:14px"><a class="btn sm" href="#/r/${esc(last.id)}">打开团队房间</a>${last.has_report ? `<a class="btn sm" href="#/r/${esc(last.id)}/report">看报告</a>` : ""}</div>
+      </div>
+      <div class="card"><h3>触发价</h3>
+        ${trig.length ? `<table style="width:100%;font-size:14.5px;border-collapse:collapse">${trig.map((t) => `<tr style="border-top:1px solid var(--line-soft)">
+          <td style="padding:8px 0">${esc(t.label)}</td><td class="num" style="text-align:right">${num(t.price)}</td>
+          <td style="text-align:right;padding-left:14px">${t.hit ? `<span class="rp ${t.kind === "stop" ? "r-sell" : "r-buy"}">已触发</span>` : `<span class="muted" style="font-size:13px">未触发${t.last ? ` · 最新 ${num(t.last)}` : ""}</span>`}</td></tr>`).join("")}</table>`
+          : plan.entries || plan.stop ? `<div class="hint muted">${(plan.entries || []).map((e) => `${esc(e.label)} ${num(e.price)}`).join("；")}${plan.stop ? `；止损 ${num(plan.stop.price)}` : ""}</div>` : `<div class="muted">最新方案里没有价位。</div>`}
+        ${plan.review && plan.review.when ? `<div class="muted" style="font-size:13px;margin-top:10px">复核：${inl(plan.review.when)}</div>` : ""}
+      </div></div>` : `<div class="empty">这个项目还没有研究。</div>`}
+    <div class="seclabel">评级历史</div>
+    <div class="card">${historyChart(p.history || [])}</div>
+    <div class="seclabel">版本</div>
+    ${runs.length ? `<table class="tbl"><tr><th>日期</th><th>问题</th><th>状态</th><th>评级</th><th>价值区间</th><th>研究时价格</th></tr>
+      ${runs.map((r) => `<tr class="clk" data-act="go" data-href="#/r/${esc(r.id)}"><td class="n">${esc(dt(r.created))}</td><td>${esc(r.question || "—")}</td>
+        <td>${esc(STATUS_ZH[r.status] || r.status)}${r.stage && r.status !== "done" ? ` · ${esc(r.stage)}` : ""}</td><td>${ratingPill(r.result && r.result.rating)}</td>
+        <td class="n">${esc(fairText(r.result && r.result.fair_value))}</td><td class="n">${r.price ? num(r.price) : "—"}</td></tr>`).join("")}</table>` : `<div class="empty">还没有版本。</div>`}
+    <div class="seclabel">本项目的岗位覆盖</div>
+    <div class="card"><div class="muted" style="font-size:14px;margin-bottom:10px">默认沿用组织里的担任者。这里可以只为这个项目换人，比如沙盒项目全部交给一个模型做测试。</div>
+      ${Object.keys(ov).length ? Object.entries(ov).map(([role, prov]) => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line-soft)">
+        <span style="width:140px">${esc(pos(role).name)}</span><span class="muted">${esc(prov)}</span><span style="flex:1"></span><button class="btn xs" data-act="ov-del" data-p="${esc(p.id)}" data-role="${esc(role)}">恢复默认</button></div>`).join("") : `<div class="muted" style="font-size:14px">没有覆盖。</div>`}
+      <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap" id="ovAdd"><button class="btn sm" data-act="ov-add" data-p="${esc(p.id)}">${I.plus}为某个岗位换人</button>
+        <button class="btn sm" data-act="ov-all" data-p="${esc(p.id)}">所有岗位交给同一个模型…</button></div></div>
+  </div>`;
+}
+
+function historyChart(h) {
+  if (!h.length) return `<div class="muted">完成第一项研究后，这里会画出每个版本的价值区间和当时的价格。</div>`;
+  const W = 1080, H = 210, L = 56, Rr = 20, T = 16, B = 34;
+  const vals = h.flatMap((x) => [x.fair_low, x.fair_high, x.price]).filter((v) => typeof v === "number");
+  if (!vals.length) return `<div class="muted">历史版本里没有可画的数字。</div>`;
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.15 || hi * 0.1 || 1;
+  lo -= pad; hi += pad;
+  const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const n = h.length;
+  const x = (i) => (n === 1 ? (L + W - Rr) / 2 : L + (W - L - Rr) * (i / (n - 1)));
+  const ticks = 4;
+  let g = "";
+  for (let k = 0; k <= ticks; k++) {
+    const v = lo + (hi - lo) * (k / ticks);
+    g += `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="#EEEAE3"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#8A8479">${v.toFixed(1)}</text>`;
+  }
+  const bars = h.map((r, i) => {
+    const cx = x(i);
+    const band = typeof r.fair_low === "number" && typeof r.fair_high === "number"
+      ? `<rect x="${cx - 14}" y="${y(r.fair_high)}" width="28" height="${Math.max(2, y(r.fair_low) - y(r.fair_high))}" rx="5" fill="#D7E4F3" stroke="#9DB7D6"/>` : "";
+    const px = typeof r.price === "number" ? `<circle cx="${cx}" cy="${y(r.price)}" r="5" fill="#24211D"/><text x="${cx + 10}" y="${y(r.price) + 4}" font-size="11" fill="#24211D">${r.price.toFixed(2)}</text>` : "";
+    return `${band}${px}<text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="12" fill="#4A453E">${esc(md_(r.date))} ${esc(r.rating || "")}</text>`;
+  }).join("");
+  const line = h.filter((r) => typeof r.price === "number").map((r) => `${x(h.indexOf(r))},${y(r.price)}`).join(" ");
+  return `<svg class="hist" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${g}${n > 1 && line ? `<polyline points="${line}" fill="none" stroke="#8A8479" stroke-dasharray="4 4"/>` : ""}${bars}</svg>
+    <div class="muted" style="font-size:12.5px">浅蓝竖条：价值区间；黑点：研究时价格。</div>`;
+}
+
+ACT["proj-pause"] = async (el) => {
+  await patch(`/api/projects/${el.dataset.id}`, { status: el.dataset.st === "paused" ? "active" : "paused" });
+  await pollGlobal();
+  project(el.dataset.id);
+};
+ACT["ov-del"] = async (el) => {
+  await patch(`/api/projects/${el.dataset.p}`, { holders: { [el.dataset.role]: null } });
+  project(el.dataset.p);
+};
+async function providerOptions(selected = "") {
+  const org = await api("/api/org");
+  S.org = org;
+  const byV = {};
+  for (const p of org.providers || []) (byV[p.vendor] = byV[p.vendor] || []).push(p);
+  return Object.entries(byV).map(([v, ps]) => `<optgroup label="${esc(VEND[v] || v)}">${ps.map((p) => `<option value="${esc(p.id)}" ${p.id === selected ? "selected" : ""}>${esc(p.label)}${p.available ? "" : "（不可用）"}</option>`).join("")}</optgroup>`).join("");
+}
+ACT["ov-add"] = async (el) => {
+  const opts = await providerOptions();
+  const roles = Object.keys((S.meta && S.meta.positions) || {});
+  dialog(`<h2>为这个项目换人</h2><div class="sub">只影响这个项目，组织里的默认不变。</div>
+    <div class="form"><label>岗位<select id="ovRole">${roles.map((r) => `<option value="${r}">${esc(pos(r).name)}</option>`).join("")}</select></label>
+      <label>担任者<select id="ovProv">${opts}</select></label></div>
+    <div class="acts"><button class="btn" data-act="dlg-close">取消</button><button class="btn dark" data-act="ov-save" data-p="${esc(el.dataset.p)}">保存</button></div>`);
+};
+ACT["ov-save"] = async (el) => {
+  await patch(`/api/projects/${el.dataset.p}`, { holders: { [$("#ovRole").value]: $("#ovProv").value } });
+  closeDialog();
+  project(el.dataset.p);
+};
+ACT["ov-all"] = async (el) => {
+  const opts = await providerOptions();
+  dialog(`<h2>所有岗位交给同一个模型</h2><div class="sub">适合沙盒测试。复核员和挑战者也会换成它，报告会注明“复核不独立”。</div>
+    <div class="form"><label class="full">担任者<select id="ovProv">${opts}</select></label></div>
+    <div class="acts"><button class="btn" data-act="dlg-close">取消</button><button class="btn dark" data-act="ov-all-save" data-p="${esc(el.dataset.p)}">全部替换</button></div>`);
+};
+ACT["ov-all-save"] = async (el) => {
+  const prov = $("#ovProv").value;
+  const holders = {};
+  Object.keys((S.meta && S.meta.positions) || {}).forEach((r) => { holders[r] = prov; });
+  await patch(`/api/projects/${el.dataset.p}`, { holders });
+  closeDialog();
+  project(el.dataset.p);
+};
+
+// ======================================================================================== organisation
+export async function org() {
+  setTop({ crumbs: [{ t: "研究部" }, { t: "组织" }], extra: `<button class="btn sm" data-act="prov-refresh">${I.refresh}重新检测</button>` });
+  const o = await api("/api/org");
+  S.org = o;
+  const units = (S.meta && S.meta.units) || [];
+  const byId = Object.fromEntries((o.positions || []).map((p) => [p.id, p]));
+  const provs = o.providers || [];
+  const reviewerV = byId.reviewer && byId.reviewer.vendor;
+  const authorV = new Set(["equity", "bull", "bear", "portfolio_manager", "research_manager", "trader", "thesis"].map((r) => byId[r] && byId[r].vendor).filter(Boolean));
+  const indep = reviewerV && !authorV.has(reviewerV);
+  view().innerHTML = `<div class="page">
+    <h1>组织</h1>
+    <p class="lede">每个岗位由一个模型担任，可以随时换人；备选只用同一家厂商，不会在背后换成别家。研究和写作用 Claude；复核员和挑战者用另一家，保证复核独立；执行端只写代码、跑计算，不做投资判断：Codex 担任时自己在沙盒里运行代码，换成别的模型时，它写的代码由研究台在同一个沙盒里运行。模型的登录、密钥和可用性在左侧“模型来源”页。</p>
+    <div class="banner ${indep ? "gold" : "amber"}" style="margin:14px 0 0">${indep ? I.check : I.alert}<div>${indep ? `复核独立：复核员（${esc(VEND[reviewerV] || reviewerV)}）和作者岗位来自不同厂商。` : `复核不独立：复核员和部分作者岗位都用 ${esc(VEND[reviewerV] || reviewerV || "同一家")}。报告会注明这一点。`}</div></div>
+    ${units.map((u) => `<div class="org-unit"><div class="seclabel" style="margin-top:0">${esc(u.name)}</div><div class="org-grid">${u.positions.map((id) => posCard(byId[id], provs)).join("")}</div></div>`).join("")}
+  </div>`;
+}
+
+// ======================================================================================== model sources
+export async function sources() {
+  setTop({ crumbs: [{ t: "研究部" }, { t: "模型来源" }], extra: `<button class="btn sm" data-act="prov-refresh">${I.refresh}重新检测</button>` });
+  const o = await api("/api/org");
+  S.org = o;
+  const provs = o.providers || [];
+  const byV = {};
+  provs.forEach((p) => (byV[p.vendor] = byV[p.vendor] || []).push(p));
+  view().innerHTML = `<div class="page">
+    <h1>模型来源</h1>
+    <p class="lede">研究台能用的模型，按厂商分组。Claude 智能体用登录令牌，API 来源用 API 密钥，都只保存在这台电脑上；Codex 和 Gemini 用它们自己 CLI 的登录，研究台不保存。哪个岗位由哪个模型担任、思考强度多高，在“组织”页设置。</p>
+    <div class="seclabel">${provs.filter((p) => p.available).length}/${provs.length} 可用</div>
+    ${Object.entries(byV).map(([v, ps]) => `<div style="margin-bottom:14px"><div class="muted" style="font-size:13px;margin:0 0 6px 2px">${esc(VEND[v] || v)}</div><div class="prov">${ps.map((p) => `
+      <div class="pv">${orb(p.vendor, 26, p.available ? "" : "off")}<div class="pvb">
+        <div class="l">${esc(p.label)}<span class="ag">${p.agent ? "智能体 CLI" : "API"}</span>${p.web ? `<span class="ag">联网</span>` : ""}<span class="dot ${p.available ? "ok" : "bad"}" title="${p.available ? "可用" : "不可用"}"></span></div>
+        <div class="s"><span class="mono">${esc(p.id)}</span> · ${esc(p.model || "CLI 默认模型")} · ${esc(provStatus(p))}</div>
+        ${p.sandbox ? `<div class="sbx ${p.sandbox.ok ? "ok" : "bad"}" title="${p.sandbox.kind === "engineer" ? "执行端的计算任务在这个沙盒里运行" : "这个来源的命令在只读沙盒里运行"}">${p.sandbox.ok ? I.check : I.alert}<span>${esc(p.sandbox.detail)}</span></div>` : ""}
+        ${p.key ? keyRow(p) : p.available && LOGIN[p.kind] ? loginRow(p) : !p.available && p.how_to_enable ? `<div class="how">${esc(p.how_to_enable)}</div>` : ""}</div></div>`).join("")}</div></div>`).join("")}
+  </div>`;
+}
+// The page you are on after a key or source action: the sources page, or the org page's refresh button.
+const rerender = () => (S.route.name === "sources" ? sources() : org());
+
+// Codex and Gemini sign in through their own CLI (codex login, gemini), which keeps the login: the desk has no key
+// to change or delete for them, only a test, which asks the model for a one-word reply.
+const LOGIN = { codex: ["Codex", "codex login"], gemini_cli: ["Gemini", "gemini"] };
+function loginRow(p) {
+  const [cli, cmd] = LOGIN[p.kind], t = KEYTEST[p.id];
+  return `<div class="key"><span>用本机 ${cli} CLI 自己的登录（<span class="mono">${cmd}</span>），研究台不保存它的凭据</span><span class="grow"></span>
+       <button class="btn xs" data-act="key-test" data-p="${esc(p.id)}" title="让模型回复一个词，用掉极少的额度">测试</button></div>
+    ${t ? `<div class="kt ${t.ok ? "ok" : "bad"}">${esc(t.message)} · ${hm(t.at)}</div>` : ""}`;
+}
+
+// ---- API keys. The server never sends a key back: only whether one is set, where it comes from and its last 4 characters.
+const KEYTEST = {}; // last key test per source, shown under its card: { ok, message, at }
+const provById = (id) => ((S.org && S.org.providers) || []).find((x) => x.id === id);
+// Sources that read the same environment variable share one key (DeepSeek Flash and Pro, for example).
+const keyPeers = (p) => ((S.org && S.org.providers) || []).filter((x) => x.id !== p.id && x.key && x.key.env === p.key.env);
+
+// The Claude CLI takes a login token (from `claude setup-token`); API sources take an API key.
+const noun = (p) => (p.key_kind === "token" ? "令牌" : "密钥");
+
+function keyRow(p) {
+  const k = p.key, t = KEYTEST[p.id], id = esc(p.id), n = noun(p);
+  const where = k.source === "saved" ? `${n}已保存` : `${n}来自环境变量 <span class="mono">${esc(k.env)}</span>`;
+  const row = k.set
+    ? `<span>${where}${k.tail ? ` · 结尾 <span class="mono">${esc(k.tail)}</span>` : ""}</span><span class="grow"></span>
+       <button class="btn xs" data-act="key-test" data-p="${id}">测试</button>
+       <button class="btn xs" data-act="key-set" data-p="${id}">更换</button>
+       ${k.source === "saved" ? `<button class="btn xs" data-act="key-del" data-p="${id}">删除</button>` : ""}`
+    : p.key_kind === "token"
+      ? `<button class="btn xs dark" data-act="key-set" data-p="${id}">填写令牌</button><span class="muted">还没有登录令牌</span>`
+      : `<button class="btn xs dark" data-act="key-set" data-p="${id}">填写密钥</button><span class="muted">或设置环境变量 <span class="mono">${esc(k.env)}</span></span>`;
+  // The server remembers a failed test (bad key, retired model) across reloads; this page remembers the latest result.
+  const last = t ? `<div class="kt ${t.ok ? "ok" : "bad"}">${esc(t.message)} · ${hm(t.at)}</div>`
+    : !p.available && k.set ? `<div class="kt bad">${esc(p.status)}</div>` : "";
+  return `<div class="key">${row}</div>
+    ${k.error ? `<div class="kt bad">${esc(k.error)}</div>` : ""}
+    ${last}`;
+}
+
+async function keyTest(id) {
+  try {
+    const r = await post(`/api/providers/${encodeURIComponent(id)}/test`);
+    KEYTEST[id] = { ok: !!r.ok, message: r.message || (r.ok ? "测试通过" : "测试没有通过"), at: new Date().toISOString() };
+  } catch (e) {
+    if (e.status === 401) throw e;
+    KEYTEST[id] = { ok: false, message: e.message, at: new Date().toISOString() };
+  }
+}
+
+ACT["key-set"] = (el) => {
+  const p = provById(el.dataset.p);
+  if (!p || !p.key) return;
+  const peers = keyPeers(p), token = p.key_kind === "token", n = noun(p);
+  const share = peers.length ? `${peers.map((x) => esc(x.label)).join("、")} 也用这把${n}。` : "";
+  const keep = `${n}只保存在这台电脑的研究台数据目录里（Windows 下用你的账户加密），保存后不再完整显示，也不会写进日志、事件或报告。`;
+  const intro = token
+    ? `<div class="sub">研究台用 Claude 桌面版自带的 claude 程序，它需要一个长期有效的登录令牌。</div>
+      <ol class="steps">
+        <li>在终端（PowerShell）运行下面这条命令。它会打开浏览器，让你登录 Claude 账户并授权。
+          <div class="cmd"><code>${esc(p.setup)}</code><button class="btn xs" data-act="copy-setup" data-p="${esc(p.id)}">复制</button></div></li>
+        <li>授权后终端会显示一串以 <span class="mono">sk-ant-oat</span> 开头的令牌，完整复制，粘贴到下面。</li>
+      </ol>
+      <div class="sub">${keep}${share}保存后会让 Claude 回复一个词来测试，用掉极少的订阅额度。不用设置环境变量，也不用重启。</div>`
+    : `<div class="sub">${keep}${share}</div>`;
+  const d = dialog(`
+    <h2>${p.key.set ? "更换" : "填写"} ${token ? "Claude 登录令牌" : `${esc(VEND[p.vendor] || p.label)} API 密钥`}</h2>
+    ${intro}
+    <form class="form" id="keyForm" autocomplete="off">
+      <label class="full">${token ? "登录令牌" : "API 密钥"}<input id="keyIn" type="password" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="${token ? "sk-ant-oat…" : p.vendor === "deepseek" ? "sk-…" : "粘贴密钥"}"></label>
+    </form>
+    <div class="err" id="keyErr" hidden></div>
+    <div class="acts"><button class="btn" data-act="dlg-close">取消</button><button class="btn dark" data-act="key-save" data-p="${esc(p.id)}">保存并测试</button></div>`, { kind: "key" });
+  // The dialog keeps its markup after closing: do not leave a pasted key sitting in the page.
+  d.addEventListener("close", () => { const i = $("#keyIn"); if (i) i.value = ""; }, { once: true });
+  $("#keyForm").addEventListener("submit", (e) => { e.preventDefault(); $("[data-act=key-save]")?.click(); });
+  setTimeout(() => $("#keyIn")?.focus(), 30);
+};
+
+ACT["copy-setup"] = async (el) => {
+  const p = provById(el.dataset.p);
+  try { await navigator.clipboard.writeText(p.setup); toast("命令已复制，粘贴到终端里运行"); }
+  catch { toast("复制失败，请手动选中命令复制", true); }
+};
+
+ACT["key-save"] = async (el) => {
+  const inp = $("#keyIn"), err = $("#keyErr"), p = provById(el.dataset.p) || {}, n = noun(p);
+  const show = (m) => { err.textContent = m; err.hidden = false; };
+  const v = (inp && inp.value) || "";
+  if (!v.trim()) return show(`请先粘贴${n}。`);
+  if (/^\s*rd_/.test(v)) return show(`这是研究台的访问令牌（rd_ 开头），不是模型的${p.key_kind === "token" ? "登录令牌" : " API 密钥"}。`);
+  el.disabled = true;
+  let r;
+  try {
+    r = await put(`/api/providers/${encodeURIComponent(el.dataset.p)}/key`, { key: v });
+  } catch (e) {
+    el.disabled = false;
+    if (e.status !== 401) show(e.message);
+    return;
+  }
+  inp.value = "";
+  closeDialog();
+  toast(`${n}已保存，正在测试…`);
+  // An API key test only lists models, so every source sharing the key is checked. A Claude token test is a real
+  // (tiny) model call, so only the card you clicked is tested.
+  const ids = p.key_kind === "token" ? [el.dataset.p] : [el.dataset.p, ...((r && r.shared) || [])];
+  await Promise.all(ids.map(keyTest));
+  await syncSide();
+  rerender();
+};
+
+ACT["key-test"] = async (el) => {
+  el.disabled = true;
+  el.textContent = "测试中…";
+  await keyTest(el.dataset.p);
+  await syncSide(); // a test can make sources usable or unusable, and a Claude test reports its limits
+  rerender();
+};
+
+ACT["key-del"] = async (el) => {
+  const p = provById(el.dataset.p);
+  if (!p || !p.key) return;
+  const all = [p, ...keyPeers(p)], n = noun(p), names = all.map((x) => esc(x.label)).join("、");
+  const after = p.key_kind === "token" ? `删除后 ${names} 不再用这个令牌，没有其他登录方式就不可用。`
+    : `删除后 ${names} 改用环境变量 <span class="mono">${esc(p.key.env)}</span>，没有设置就不可用。`;
+  const ok = await confirmBox(`删除保存的${n}？`, `${after}之后可以再填。`, "删除");
+  if (!ok) return;
+  await del(`/api/providers/${encodeURIComponent(p.id)}/key`);
+  all.forEach((x) => delete KEYTEST[x.id]);
+  toast(`已删除保存的${n}`);
+  await syncSide();
+  rerender();
+};
+
+// When a source is down its status is usually the same sentence as how to enable it; say that once.
+function provStatus(p) {
+  const st = String(p.status || "").trim();
+  if (!p.available && p.key && p.key.set) return "未通过测试"; // a key is there, but its test failed (reason below)
+  if (!p.available && (!st || st === String(p.how_to_enable || "").trim())) return "未接上";
+  return st.slice(0, 140);
+}
+
+// The engineer post: who runs the code (Codex itself, or the desk for another model) and the sandbox it runs in.
+function runnerLine(r) {
+  if (!r) return "";
+  const sb = r.sandbox;
+  const cls = sb ? (sb.ok ? "ok" : "bad") : "";
+  const note = sb ? sb.detail : "第一次计算前会先检查沙盒，也可以点右上角“重新检测”。";
+  return `<div class="runner ${cls}">${sb ? (sb.ok ? I.check : I.alert) : I.clock}<span>${esc(r.text)}<br><span class="rn">${esc(note)}</span></span></div>`;
+}
+
+// Effort (思考强度): set per position and named the way the holder's vendor names it (Claude: Low … Extra, Max; GPT:
+// 轻度 … Ultra; DeepSeek: low, high, max). The holder runs at the nearest level it has; the post keeps its level when the
+// holder changes.
+const effortName = (p, l) => (p.effort_names || {})[l] || l;
+function effortLine(p) {
+  const levels = p.efforts || [];
+  if (!levels.length) return `<div class="eff">思考强度：<span class="muted">${esc(p.holder_label || "这个模型")} 不能调节，按它自己的默认</span></div>`;
+  const used = p.effort_used || p.effort;
+  const note = p.effort_used && p.effort_used !== p.effort
+    ? `<span class="muted">岗位设的是 ${esc(p.effort)}，${esc(p.holder_label)} 没有这一档，按“${esc(effortName(p, used))}”运行</span>` : "";
+  return `<div class="eff">思考强度：<select data-act-change="effort" data-pos="${esc(p.id)}" title="越高想得越深，也越慢、越耗额度">${levels.map((l) => `<option value="${esc(l)}" ${l === used ? "selected" : ""}>${esc(effortName(p, l))}</option>`).join("")}</select>${note}</div>`;
+}
+
+function posCard(p, provs) {
+  if (!p) return "";
+  const meta = pos(p.id);
+  const sameV = provs.filter((x) => x.vendor === p.vendor && x.id !== p.holder);
+  const opts = (sel) => {
+    const byV = {};
+    provs.forEach((x) => (byV[x.vendor] = byV[x.vendor] || []).push(x));
+    return Object.entries(byV).map(([v, ps]) => `<optgroup label="${esc(VEND[v] || v)}">${ps.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? "selected" : ""}>${esc(x.label)}${x.available ? "" : "（不可用）"}</option>`).join("")}</optgroup>`).join("");
+  };
+  return `<div class="pos-card">
+    <div class="ph">${orb(p.vendor, 34, p.available ? "" : "off")}<div><div class="pn">${esc(p.name || meta.name)}</div><div class="pe">${esc(p.en || meta.en || "")}</div></div></div>
+    <div class="pd">${esc(p.duty || meta.duty || "")}</div>
+    <select data-act-change="holder" data-pos="${esc(p.id)}">${opts(p.holder)}</select>
+    <div class="ps ${p.available ? "" : "bad"}"><span class="dot ${p.available ? "ok" : "bad"}"></span>${p.available ? "可用" : esc(String(p.status || "不可用").slice(0, 80))}${p.default && p.default !== p.holder ? ` · 默认 ${esc(p.default)}` : ""}</div>
+    ${effortLine(p)}
+    ${runnerLine(p.runner)}
+    <div class="bk">备选：${(p.backups || []).map((b) => `<span class="b">${esc((provs.find((x) => x.id === b) || {}).label || b)}<button data-act="bk-del" data-pos="${esc(p.id)}" data-b="${esc(b)}" title="移除">×</button></span>`).join("") || `<span class="muted">无</span>`}
+      ${sameV.filter((x) => !(p.backups || []).includes(x.id)).length ? `<select data-act-change="bk-add" data-pos="${esc(p.id)}"><option value="">＋ 同厂商备选</option>${sameV.filter((x) => !(p.backups || []).includes(x.id)).map((x) => `<option value="${esc(x.id)}">${esc(x.label)}${x.available ? "" : "（不可用）"}</option>`).join("")}</select>` : ""}</div>
+  </div>`;
+}
+
+document.addEventListener("change", async (e) => {
+  const el = e.target.closest("[data-act-change]");
+  if (!el) return;
+  const p = (S.org && S.org.positions || []).find((x) => x.id === el.dataset.pos);
+  if (!p) return;
+  try {
+    if (el.dataset.actChange === "holder") {
+      const v = el.value;
+      const keep = (p.backups || []).filter((b) => {
+        const bp = (S.org.providers || []).find((x) => x.id === b);
+        const np = (S.org.providers || []).find((x) => x.id === v);
+        return bp && np && bp.vendor === np.vendor && b !== v;
+      });
+      await put(`/api/org/${p.id}`, { holder: v, backups: keep });
+      toast(`${p.name} 改由 ${((S.org.providers || []).find((x) => x.id === v) || {}).label || v} 担任`);
+    } else if (el.dataset.actChange === "effort") {
+      await put(`/api/org/${p.id}/effort`, { effort: el.value });
+      toast(`${p.name} 的思考强度改为“${effortName(p, el.value)}”`);
+    } else if (el.dataset.actChange === "bk-add" && el.value) {
+      await put(`/api/org/${p.id}`, { holder: p.holder, backups: [...(p.backups || []), el.value] });
+    }
+    org();
+  } catch (err) { toast(err.message, true); }
+});
+ACT["bk-del"] = async (el) => {
+  const p = (S.org.positions || []).find((x) => x.id === el.dataset.pos);
+  await put(`/api/org/${p.id}`, { holder: p.holder, backups: (p.backups || []).filter((b) => b !== el.dataset.b) });
+  org();
+};
+ACT["prov-refresh"] = async () => {
+  toast("重新检测各个模型来源…");
+  await tryApi("/api/providers/refresh", { method: "POST", body: {} });
+  await syncSide();
+  rerender();
+};
+
+// ======================================================================================== performance
+const PERF = { days: 30, project: "" };
+export async function performance() {
+  setTop({ crumbs: [{ t: "研究部" }, { t: "绩效" }] });
+  const q = new URLSearchParams({ days: PERF.days, ...(PERF.project ? { project: PERF.project } : {}) });
+  const d = await tryApi(`/api/performance?${q}`);
+  const projName = PERF.project ? ((S.projects || []).find((p) => p.id === PERF.project) || {}).name : "全部覆盖";
+  const ctl = `<div class="toolbar"><select class="select" id="perfProj"><option value="">全部覆盖</option>${(S.projects || []).map((p) => `<option value="${esc(p.id)}" ${p.id === PERF.project ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+    <select class="select" id="perfDays">${[30, 90, 365].map((n) => `<option value="${n}" ${n === PERF.days ? "selected" : ""}>近 ${n} 天</option>`).join("")}</select></div>`;
+  if (!d) {
+    view().innerHTML = `<div class="page"><h1>绩效</h1><div class="empty">绩效接口不可用（请更新服务）。</div></div>`;
+    return;
+  }
+  const STAND = { strong: "优秀", steady: "稳定", improve: "需改进" };
+  view().innerHTML = `<div class="page">
+    <h1>绩效</h1>
+    <p class="lede">看每个岗位做了多少事、一次通过复核的比例、被挑出的问题和你的反馈；再看过去的评级经不经得起市场检验。</p>
+    ${ctl}
+    <div class="seclabel">团队目标 · ${esc(projName)} · 近 ${d.window_days} 天</div>
+    <div class="cards${(d.objectives || []).length >= 3 ? "3" : "2"}">${(d.objectives || []).map((o) => `<div class="card"><h3>${esc(o.title)}</h3>${(o.items || []).map((it) => `
+      <div class="prog"><span class="lbl">${esc(it.label)}${it.note ? `<small>${esc(it.note)}</small>` : ""}</span><span class="bar ${it.value === null ? "na" : ""}"><i style="width:${it.value === null ? 0 : Math.round(Math.max(0, Math.min(1, it.value)) * 100)}%"></i></span><span class="p">${it.value === null ? "—" : pct(it.value)}</span></div>`).join("")}</div>`).join("")}</div>
+    <div class="seclabel">岗位 · ${esc(projName)} · 近 ${d.window_days} 天</div>
+    <table class="tbl"><tr><th>岗位</th><th>担任者</th><th>级别</th><th>完成</th><th>一次通过<br>复核</th><th>返工</th><th>提前发现<br>问题</th><th>你的<br>反馈</th><th>评价</th></tr>
+      ${(d.positions || []).map((p) => `<tr><td><div class="pos">${orb(p.vendor)}<span>${esc(p.name)}</span></div></td><td>${esc((p.holders || []).join("、") || "—")}</td>
+        <td>${esc(p.level || "L1")}</td><td class="n">${p.done ?? 0}</td><td class="n">${p.first_pass === null || p.first_pass === undefined ? "—" : pct(p.first_pass)}</td>
+        <td class="n">${p.reworked ?? 0}</td><td class="n">${p.flagged ?? 0}</td><td class="n">${p.feedback > 0 ? "+" : ""}${p.feedback ?? 0}</td>
+        <td>${p.standing ? `<span class="stand ${esc(p.standing)}">${STAND[p.standing] || esc(p.standing)}</span>` : `<span class="stand none">—</span>`}</td></tr>`).join("")}</table>
+    <div class="seclabel">评级回测</div>
+    ${(d.track_record || []).length ? `<table class="tbl"><tr><th>项目</th><th>日期</th><th>评级</th><th>研究时</th><th>价值区间</th><th>最新</th><th>涨跌</th><th>基准</th><th>超额</th><th>结果</th></tr>
+      ${d.track_record.map((t) => `<tr class="clk" data-act="go" data-href="#/r/${esc(t.run)}"><td>${esc(t.name || "")}</td><td class="n">${esc(md_(t.date))}</td><td>${ratingPill(t.rating)}</td>
+        <td class="n">${num(t.price)}</td><td class="n">${t.fair_low ? `${num(t.fair_low)}–${num(t.fair_high)}` : "—"}</td><td class="n">${num(t.now)}${t.now_date ? `<span class="muted" style="font-size:12px"> ${esc(md_(t.now_date))}</span>` : ""}</td>
+        <td class="n">${pct(t.ret, 1)}</td><td class="n">${pct(t.bench_ret, 1)}</td><td class="n">${pct(t.excess, 1)}</td>
+        <td>${t.verdict === "hit" ? `<span class="stand strong">命中</span>` : t.verdict === "miss" ? `<span class="stand improve">未中</span>` : `<span class="stand none">还早（${t.days ?? 0} 个交易日）</span>`}</td></tr>`).join("")}</table>`
+      : `<div class="empty">还没有完成的评级可以回测。</div>`}
+    ${(d.recognition || []).length ? `<div class="seclabel">表彰</div><div class="card">${d.recognition.map((r) => `<div style="display:flex;gap:12px;padding:8px 0;border-top:1px solid var(--line-soft)">${orb(vendorOf(r.vendor || r.role), 22)}<div><b>${esc(r.name)}</b> <span class="muted">${esc(r.project_name || "")} · ${esc(r.fid || "")}</span><div style="font-family:var(--serif);font-size:14.5px;line-height:1.7">${inl(r.text)}</div></div></div>`).join("")}</div>` : ""}
+  </div>`;
+  $("#perfProj").onchange = (e) => { PERF.project = e.target.value; performance(); };
+  $("#perfDays").onchange = (e) => { PERF.days = Number(e.target.value); performance(); };
+}
+
+// ======================================================================================== repository
+const REPO = { q: "", tab: "reports" };
+export async function repository() {
+  setTop({ crumbs: [{ t: "研究部" }, { t: "资料库" }] });
+  const d = await tryApi(`/api/repository?${new URLSearchParams({ q: REPO.q })}`);
+  if (!d) {
+    view().innerHTML = `<div class="page"><h1>资料库</h1><div class="empty">资料库接口不可用（请更新服务）。</div></div>`;
+    return;
+  }
+  view().innerHTML = `<div class="page">
+    <h1>资料库</h1>
+    <p class="lede">所有覆盖项目的报告和来源：行情和财务数据、公告、网络检索到的事实、执行端算出的结果。</p>
+    <div class="toolbar"><div class="search">${I.search}<input id="repoQ" placeholder="搜标题或正文，例如 净息差、股息、10 年期国债" value="${esc(REPO.q)}"></div>
+      <div class="seg"><button class="${REPO.tab === "reports" ? "on" : ""}" data-act="repo-tab" data-t="reports">报告 ${(d.reports || []).length}</button><button class="${REPO.tab === "sources" ? "on" : ""}" data-act="repo-tab" data-t="sources">来源 ${d.total_sources ?? (d.sources || []).length}</button></div></div>
+    ${REPO.tab === "reports"
+      ? ((d.reports || []).length ? `<div class="cards3">${d.reports.map((r) => `<div class="card pcard" data-act="go" data-href="#/r/${esc(r.run)}/report">
+          <div class="pn" style="font-size:21px">${esc(r.name || r.symbol)}</div><div class="ps">${esc(r.symbol || "")} · ${esc(md_(r.date))} · ${esc(r.project_name || "")}</div>
+          ${r.snippet ? `<div class="snip">${hl(r.snippet, REPO.q)}</div>` : ""}
+          <div class="pr">${ratingPill(r.rating)}<span class="muted">${esc(fairText(r.fair_value))}</span></div></div>`).join("")}</div>` : `<div class="empty">没有匹配的报告。</div>`)
+      : ((d.sources || []).length ? `<table class="tbl"><tr><th>来源</th><th>类型</th><th>日期</th><th>项目</th></tr>${d.sources.map((s) => `<tr class="clk" data-act="go" data-href="#/r/${esc(s.run)}/sources"><td><span class="mono muted">${esc(s.sid)}</span> ${esc(srcTitle(s.title))}${webUrl(s.url) ? ` <a href="${esc(webUrl(s.url))}" target="_blank" rel="noopener noreferrer" style="color:var(--blue)" data-stop="1">↗</a>` : ""}</td><td>${esc(s.kind || "")}</td><td class="n">${esc(s.as_of || "")}</td><td>${esc(s.project_name || s.project || "")}</td></tr>`).join("")}</table>` : `<div class="empty">没有匹配的来源。</div>`)}
+  </div>`;
+  const qi = $("#repoQ");
+  let t = null;
+  qi.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { REPO.q = qi.value.trim(); repository().then(() => { const i = $("#repoQ"); i.focus(); i.selectionStart = i.selectionEnd = i.value.length; }); }, 350); });
+}
+ACT["repo-tab"] = (el) => { REPO.tab = el.dataset.t; repository(); };
+// The matched words in a search snippet, escaped and marked.
+function hl(text, q) {
+  const s = String(text || ""), n = String(q || "").trim();
+  const i = n ? s.toLowerCase().indexOf(n.toLowerCase()) : -1;
+  return i < 0 ? esc(s) : `${esc(s.slice(0, i))}<mark>${esc(s.slice(i, i + n.length))}</mark>${esc(s.slice(i + n.length))}`;
+}
+
+// ======================================================================================== new research
+ACT["new-research"] = async (el) => {
+  const projects = S.projects || [];
+  const pre = el && el.dataset ? el.dataset : {};
+  dialog(`<h2>新研究</h2><div class="sub">研究总监先立题（规格卡），网络研究员和数据脚本取证，四位专家分析，多空和风控辩论，组合经理定评级，最后由另一家模型独立复核。</div>
+    <div class="form">
+      <label>代码<input id="nrSym" placeholder="600036.SS、0700.HK、AAPL" value="${esc(pre.symbol || "")}"></label>
+      <label>覆盖项目<select id="nrProj"><option value="">按代码自动归入</option>${projects.map((p) => `<option value="${esc(p.id)}" ${p.id === pre.project ? "selected" : ""}>${esc(p.name)}${p.kind === "沙盒" ? "（沙盒）" : ""}</option>`).join("")}</select></label>
+      <label class="full">你最关心的问题<input id="nrQ" placeholder="例如：现在值得增持吗？"></label>
+      <label>你的持仓（可选）<input id="nrPos" placeholder="例如：标准配置的 90%"></label>
+      <label>期限<select id="nrH"><option>6–12 个月</option><option>3–6 个月</option><option>1–3 年</option></select></label>
+      <label>节奏<select id="nrMode"><option value="gated">逐阶段确认（每阶段停下等你批准）</option><option value="auto">自动跑完</option></select></label>
+      <label>无风险利率 %（可选）<input id="nrRf" placeholder="不填则由网络研究员检索"></label>
+      <label class="full">同业（可选，逗号分隔）<input id="nrPeers" placeholder="601166.SS, 600000.SS"></label>
+      <label>多空辩论轮数<select id="nrDr"><option>1</option><option selected>2</option><option>3</option></select></label>
+      <label>风控辩论轮数<select id="nrRr"><option>1</option><option selected>2</option><option>3</option></select></label>
+    </div>
+    <div class="acts"><button class="btn" data-act="dlg-close">取消</button><button class="btn dark" data-act="nr-go">开始研究</button></div>`, { wide: true });
+  setTimeout(() => $("#nrSym")?.focus(), 30);
+};
+ACT["nr-go"] = async () => {
+  const symbol = $("#nrSym").value.trim();
+  if (!symbol) return toast("填上代码", true);
+  const body = {
+    symbol, mode: $("#nrMode").value, horizon: $("#nrH").value, client: "ui",
+    question: $("#nrQ").value.trim() || null, position: $("#nrPos").value.trim() || null,
+    debate_rounds: Number($("#nrDr").value), risk_rounds: Number($("#nrRr").value),
+  };
+  const proj = $("#nrProj").value;
+  if (proj) body.project = proj;
+  const rf = $("#nrRf").value.trim();
+  if (rf) body.rf = Number(rf);
+  const peers = $("#nrPeers").value.trim();
+  if (peers) body.peers = peers.split(/[,，、\s]+/).filter(Boolean);
+  const r = await post("/api/runs", body);
+  closeDialog();
+  toast("研究已开始");
+  await pollGlobal();
+  location.hash = `#/r/${r.id}`;
+};

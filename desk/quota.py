@@ -1,0 +1,102 @@
+"""Read only quota records from local CLI output."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from threading import Lock
+
+_LOCK = Lock()
+_CLAUDE: dict = {}
+
+
+def _time(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone().isoformat()
+    return datetime.fromtimestamp(value, timezone.utc).astimezone().isoformat()
+
+
+def _window(raw: dict, stamp: str) -> dict:
+    used = raw.get("used_percent")
+    reset = _time(raw.get("resets_at"))
+    if not reset and raw.get("reset_after_seconds") is not None:
+        start = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        reset = (start + timedelta(seconds=raw["reset_after_seconds"])).isoformat()
+    return {"left": None if used is None else max(0., min(1., 1 - used / 100)), "resets_at": reset}
+
+
+def _reverse_lines(file):
+    file.seek(0, 2)
+    offset, tail = file.tell(), b""
+    while offset:
+        size = min(offset, 65536)
+        offset -= size
+        file.seek(offset)
+        lines = (file.read(size) + tail).split(b"\n")
+        tail = lines.pop(0)
+        yield from reversed(lines)
+    yield tail
+
+
+def codex_quota(root: Path | None = None) -> dict:
+    root = root or Path.home() / ".codex" / "sessions"
+    empty = {"five_hour": None, "week": None, "updated": None}
+    files = []
+    for path in root.rglob("rollout-*.jsonl"):
+        try:
+            files.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    for _, path in sorted(files, reverse=True):
+        try:
+            with path.open("rb") as file:
+                for line in _reverse_lines(file):
+                    if b'"token_count"' not in line or b'"rate_limits"' not in line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                        data = event.get("payload") or {}
+                        limits = data.get("rate_limits") or {}
+                        if data.get("type") != "token_count":
+                            continue
+                        result = empty.copy()
+                        for key, default in (("primary", "five_hour"), ("secondary", "week")):
+                            raw = limits.get(key)
+                            if raw:
+                                window = {300: "five_hour", 10080: "week"}.get(raw.get("window_minutes"), default)
+                                result[window] = _window(raw, event["timestamp"])
+                        if result["five_hour"] or result["week"]:
+                            return result | {"updated": event["timestamp"]}
+                    except (ValueError, TypeError, AttributeError, KeyError, OSError, OverflowError):
+                        continue
+        except OSError:
+            continue
+    return empty
+
+
+def remember_claude(event: dict) -> None:
+    info = event.get("rate_limit_info") or {}
+    window = {"five_hour": "five_hour", "seven_day": "week"}.get(info.get("rateLimitType"))
+    if window:
+        used = info.get("utilization")
+        with _LOCK:
+            # Claude gives a percentage only near the limit; otherwise just a status such as "allowed".
+            _CLAUDE[window] = {"left": None if used is None else max(0., min(1., 1 - float(used))),
+                               "resets_at": _time(info.get("resetsAt")), "status": info.get("status")}
+            _CLAUDE["updated"] = datetime.now().astimezone().isoformat()
+
+
+def vendors(ids: list[str], names: dict) -> list[dict]:
+    rows = []
+    for vendor in dict.fromkeys(ids):
+        row = {"vendor": vendor, "name": names.get(vendor, vendor), "source": "厂商未提供",
+               "five_hour": None, "week": None, "updated": None}
+        if vendor == "gpt":
+            row.update(name="Codex", source="来自本机 Codex CLI 缓存", **codex_quota())
+        if vendor == "claude":
+            with _LOCK:
+                row.update(source="来自 CLI 输出", **_CLAUDE)
+        rows.append(row)
+    return rows

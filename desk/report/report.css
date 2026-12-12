@@ -1,0 +1,115 @@
+@page {
+  size: A4;
+  margin: 16mm 16mm 15mm 16mm;
+  @top-left { content: "招商银行 600036.SS · 研究报告"; font: 7.5pt "Segoe UI", "Microsoft YaHei", sans-serif; color: #666666; vertical-align: bottom; padding-bottom: 3mm; }
+  @top-right { content: "2026-12-11"; font: 7.5pt "Segoe UI", "Microsoft YaHei", sans-serif; color: #666666; vertical-align: bottom; padding-bottom: 3mm; }
+  @bottom-left { content: "仅供研究参考，不构成投资建议"; font: 7.5pt "Segoe UI", "Microsoft YaHei", sans-serif; color: #666666; vertical-align: top; padding-top: 3mm; }
+  @bottom-right { content: counter(page) " / " counter(pages); font: 7.5pt "Segoe UI", "Microsoft YaHei", sans-serif; color: #666666; vertical-align: top; padding-top: 3mm; }
+}
+@page :first {
+  @top-left { content: none; }
+  @top-right { content: none; }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 9.6pt; line-height: 1.7; color: #191919; }
+a { color: #1757ac; text-decoration: none; }
+p { margin: 0 0 6pt; }
+b, strong { font-weight: 700; }
+em { font-style: normal; color: #666666; }
+ul, ol { margin: 2pt 0 7pt; padding-left: 15pt; }
+li { margin: 1.5pt 0; }
+li > ul { margin: 1pt 0 2pt; }
+code { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 8.4pt; background: #f2f2f2; padding: 0 3px; border-radius: 3px; }
+
+h1 { font-size: 16.5pt; line-height: 1.3; margin: 0 0 10pt; font-weight: 700; }
+h2 { font-size: 12pt; line-height: 1.35; margin: 14pt 0 6pt; font-weight: 700; break-after: avoid; }
+h3 { font-size: 10.5pt; margin: 10pt 0 4pt; break-after: avoid; }
+.kicker { font-size: 8pt; font-weight: 700; color: #1757ac; letter-spacing: 0.5px; margin: 0 0 3pt; }
+section.chapter, section.contents { break-before: page; }
+section.chapter > h1, section.contents > h1 { padding-bottom: 6pt; border-bottom: 2px solid #191919; }
+
+table { width: 100%; border-collapse: collapse; margin: 6pt 0 10pt; font-size: 8.6pt; line-height: 1.5; font-variant-numeric: tabular-nums; break-inside: avoid; }
+thead th { text-align: left; font-weight: 700; padding: 4pt 6pt; border-bottom: 1.2px solid #191919; background: #f4f6f9; }
+td, tbody th { padding: 3.5pt 6pt; border-bottom: 1px solid #e7e7e7; vertical-align: top; }
+tbody th { text-align: left; font-weight: 600; }
+tbody td:first-child { white-space: nowrap; }
+table.wide { font-size: 8.2pt; }
+table.wide td, table.wide th { padding: 3.5pt 5pt; white-space: nowrap; vertical-align: bottom; }
+blockquote { margin: 6pt 0 10pt; padding: 6pt 10pt; background: #f4f6f9; border-left: 3px solid #257de0; }
+blockquote p { margin: 0; }
+
+/* figures */
+figure { margin: 10pt 0 14pt; break-inside: avoid; }
+.fig-title { font-size: 10pt; font-weight: 700; margin: 0 0 6pt; line-height: 1.4; }
+.fig-no { color: #1757ac; margin-right: 6pt; }
+.fig-note { font-size: 8pt; line-height: 1.55; color: #666666; margin-top: 5pt; }
+.fig-note b { color: #191919; font-weight: 600; }
+svg.chart { display: block; overflow: visible; }
+svg.chart text { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
+
+/* tables used as figures */
+table.compare { font-size: 8.4pt; line-height: 1.55; }
+table.compare td:first-child { font-weight: 700; white-space: nowrap; width: 72pt; }
+table.compare tr.verdict td { background: #f4f8fd; border-bottom: 0; }
+table.plans th.adopt, table.plans td.adopt { background: #f4f8fd; }
+table.plans th.adopt { color: #1757ac; }
+table.heat { width: auto; margin: 2pt 0 6pt; font-size: 9pt; }
+table.heat th, table.heat td { padding: 5pt 12pt; text-align: right; border-bottom: 2px solid #ffffff; }
+table.heat td { border-left: 2px solid #ffffff; min-width: 68pt; font-weight: 600; }
+table.heat thead th { background: #ffffff; border-bottom: 1.2px solid #191919; }
+table.heat tbody th { text-align: left; font-weight: 600; background: #ffffff; padding-left: 0; }
+table.heat td.base { outline: 2px solid #191919; outline-offset: -2px; }
+table.heat .tag { display: block; font-size: 7pt; font-weight: 600; line-height: 1.1; }
+.heat-key { font-size: 7.8pt; color: #666666; display: flex; flex-wrap: wrap; align-items: center; gap: 3pt; }
+.heat-key .sw { display: inline-block; width: 14px; height: 10px; border-radius: 2px; }
+.heat-key .swl { margin-right: 6pt; }
+
+/* cover */
+.cover-top { font-size: 8pt; font-weight: 700; color: #1757ac; letter-spacing: 0.8px; border-bottom: 1px solid #e7e7e7; padding-bottom: 5pt; margin-bottom: 10pt; display: flex; justify-content: space-between; }
+.cover-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16pt; margin-bottom: 9pt; }
+.cover-title { font-size: 27pt; line-height: 1.15; margin: 0; }
+.cover-title .code { font-size: 13pt; color: #666666; font-weight: 400; margin-left: 10pt; }
+.cover-sub { color: #666666; font-size: 8.6pt; margin-top: 5pt; }
+.rating { min-width: 128pt; padding: 6pt 12pt; border-left: 4px solid #257de0; background: #f4f8fd; }
+.rating .lab { font-size: 8pt; color: #666666; }
+.rating .val { font-size: 22pt; font-weight: 700; color: #1757ac; line-height: 1.2; }
+.rating .en { font-size: 8.4pt; color: #666666; }
+.kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5pt; margin: 0 0 8pt; }
+.kpi { border: 1px solid rgba(11, 11, 11, 0.10); border-radius: 6px; padding: 4pt 7pt 5pt; }
+.kpi .lab { font-size: 7.6pt; color: #666666; white-space: nowrap; }
+.kpi .val { font-size: 14.5pt; font-weight: 600; line-height: 1.25; white-space: nowrap; }
+.kpi .val small { font-size: 8pt; font-weight: 400; color: #666666; margin-left: 2pt; }
+.kpi .sub { font-size: 7.2pt; color: #666666; line-height: 1.35; }
+.summary h2 { margin: 0 0 3pt; }
+.summary ul { margin-bottom: 2pt; }
+.summary li { margin: 1pt 0; line-height: 1.62; }
+.cover figure { margin: 6pt 0 6pt; }
+.plan { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6pt; margin: 0 0 7pt; }
+.plan .card { border-top: 3px solid #257de0; background: #f7f9fc; padding: 4pt 8pt 5pt; }
+.plan .card.stop { border-top-color: #dc3c3d; }
+.plan .lab { font-size: 8pt; color: #666666; }
+.plan .val { font-size: 14pt; font-weight: 600; line-height: 1.25; }
+.plan .sub { font-size: 7.6pt; color: #666666; line-height: 1.4; }
+.cover-foot { font-size: 7.6pt; line-height: 1.5; color: #666666; border-top: 1px solid #e7e7e7; padding-top: 5pt; }
+
+/* contents */
+.lead { color: #333333; margin-bottom: 8pt; }
+.flow { list-style: none; padding: 0; margin: 0; }
+.flow li { display: grid; grid-template-columns: 22px 58px 1fr 96px; column-gap: 8pt; align-items: baseline; padding: 4.5pt 4pt; margin: 0; border-bottom: 1px solid #e7e7e7; line-height: 1.5; }
+.flow li.final { background: #f4f8fd; }
+.flow .no { display: inline-block; width: 18px; height: 18px; border-radius: 50%; background: #257de0; color: #ffffff; font-size: 8pt; font-weight: 700; text-align: center; line-height: 18px; }
+.flow .step { font-weight: 700; }
+.flow .ref { text-align: right; color: #666666; font-size: 8.2pt; white-space: nowrap; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18pt; }
+.cols h2 { margin-top: 4pt; }
+.toc ol { list-style: none; padding: 0; margin: 0; }
+.toc li { display: flex; align-items: baseline; padding: 2.4pt 0; margin: 0; }
+.toc .n { width: 22pt; color: #1757ac; font-weight: 700; }
+.toc .dots { flex: 1; border-bottom: 1px dotted #c2c2c2; margin: 0 5pt; position: relative; top: -3px; }
+.toc .p { font-variant-numeric: tabular-nums; min-width: 14pt; text-align: right; }
+.legend-box .item { display: flex; gap: 8pt; align-items: flex-start; padding: 2.4pt 0; line-height: 1.5; }
+.legend-box .item svg { flex: 0 0 34px; width: 34px; margin-top: 2px; }
+.small { font-size: 8pt; color: #666666; margin-top: 6pt; }
+.fid { font-size: 7.2pt; color: #666666; }  /* the objection's ledger number, as the desk shows it */

@@ -1,0 +1,164 @@
+# Research Desk configuration. Copied to config.toml on first start; edit config.toml, not this file.
+
+[server]
+host = "127.0.0.1"          # Local service only.
+port = 8765
+max_parallel_runs = 1       # research runs executed at the same time; more are queued
+allowed_hosts = ["127.0.0.1", "localhost"]   # Host header check (blocks DNS-rebinding from web pages)
+
+# The engineer sandbox (desk/sandbox.py), whichever model holds the engineer post. A Codex engineer runs its own commands
+# in it; any other model writes Python that the desk runs in it (desk/engineer.py), so the Codex CLI must be installed
+# even then (that uses no GPT call and no Codex login). On Windows it is Codex's MXC sandbox: the code cannot read
+# data/ (API token, saved keys), ~/.codex, ~/.claude or ~/.ssh, and writes only its task folder. network = true goes
+# through Codex's proxy to allowed_domains only (default: the data sources in sandbox.DATA_DOMAINS); direct connections
+# are blocked. The desk checks all this before the first compute task and refuses to run without it.
+[engineer]
+network = true
+# allowed_domains = ["query1.finance.yahoo.com", "query2.finance.yahoo.com", "www.sec.gov", "data.sec.gov"]
+# read_paths = []   # more folders the engineer may read
+
+[paths]
+ta_python = "D:/claudeuse/TradingAgents/.venv/Scripts/python.exe"
+skill_dir = "D:/claudeuse/.claude/skills/trading-agents"
+edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+runs_dir = "D:/claudeuse/research-desk/runs"
+
+# CLI providers use local logins. API providers use the key entered on the 模型来源 page, or the environment variable named by api_key_env.
+# Effort (思考强度) is set per position in 组织, high by default, and the holder runs at the nearest level it has:
+# Claude and the OpenAI API have low / medium / high / xhigh / max, Codex also ultra, DeepSeek low / high / max (it runs
+# medium and xhigh as high), Gemini and Qwen take no setting. The org page names the levels the way each vendor does.
+# For another compatible API, efforts = ["low", "high"] lists the levels it accepts as reasoning_effort; efforts = []
+# turns the setting off for a source.
+
+[providers.claude_fable]
+kind = "claude_cli"
+model = "claude-fable-5-2"
+
+[providers.claude_opus]
+kind = "claude_cli"
+model = "claude-opus-5-5"
+
+[providers.claude_sonnet]
+kind = "claude_cli"
+model = "claude-sonnet-5-5"
+
+[providers.claude_haiku]
+kind = "claude_cli"
+model = "claude-haiku-5-5"
+
+[providers.claude_sonnet_web]
+kind = "claude_cli"
+model = "claude-sonnet-5-5"
+web = true
+label = "Claude Sonnet 5.5 · 联网"
+
+[providers.claude_api_opus]
+kind = "anthropic_api"
+model = "claude-opus-5-5"
+label = "Claude Opus 5.5 · API"
+
+# Codex models need Codex CLI 0.177 or later for gpt-6.3-astra (`codex debug models` lists what the CLI offers).
+# There is no gpt-6.3-sol yet (catalog of 2026-12-12), so the challenger stays on gpt-6.2-sol.
+[providers.gpt_astra]
+kind = "codex"
+model = "gpt-6.3-astra"
+
+[providers.gpt_sol]
+kind = "codex"
+model = "gpt-6.2-sol"
+
+[providers.gpt_astra_web]
+kind = "codex"
+model = "gpt-6.3-astra"
+search = true
+label = "GPT-6.3-Astra · 联网"
+
+# A Codex source with sandbox = "workspace-write" writes and runs its own code as the engineer, inside the engineer
+# sandbox ([engineer] below). Every desk call to Codex ignores your own ~/.codex/config.toml and saved rules (plugins,
+# MCP servers, sandbox_mode).
+[providers.codex_engineer]
+kind = "codex"
+model = "gpt-6.3-astra"
+sandbox = "workspace-write"
+label = "Codex · GPT-6.3-Astra"
+
+[providers.gemini]
+kind = "gemini_cli"
+model = ""
+
+# DeepSeek retired deepseek-chat / deepseek-reasoner on 2026-07-24. Thinking is on by default (effort high).
+[providers.deepseek]
+kind = "openai_compat"
+model = "deepseek-flash"
+label = "DeepSeek V4.1 Flash"
+base_url = "https://api.deepseek.com"
+api_key_env = "DEEPSEEK_API_KEY"
+vendor = "deepseek"
+
+[providers.deepseek_pro]
+kind = "openai_compat"
+model = "deepseek-v4-pro"
+label = "DeepSeek V4 Pro"
+base_url = "https://api.deepseek.com"
+api_key_env = "DEEPSEEK_API_KEY"
+vendor = "deepseek"
+
+[providers.qwen]
+kind = "openai_compat"
+model = "qwen-plus"
+label = "通义千问 Plus"
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+api_key_env = "DASHSCOPE_API_KEY"
+vendor = "qwen"
+
+[providers.openai_api]
+kind = "openai_compat"
+model = "gpt-6.3-astra"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+vendor = "gpt"
+label = "GPT-6.3-Astra · API"
+
+[org]
+# Claude Fable 5.2 needs separately purchased usage credits on the user's subscription (2026-12-12), so Opus 5.5 holds
+# these three positions. To use Fable after enabling credits, set them back to "claude_fable" (here, or in 组织).
+director = "claude_opus"
+research_manager = "claude_opus"
+portfolio_manager = "claude_opus"
+equity = "claude_opus"
+quant = "claude_opus"
+macro = "claude_opus"
+risk = "claude_opus"
+bull = "claude_opus"
+bear = "claude_opus"
+trader = "claude_opus"
+thesis = "claude_opus"
+commander = "claude_opus"
+aggressive = "claude_sonnet"
+conservative = "claude_sonnet"
+neutral = "claude_sonnet"
+web_researcher = "claude_sonnet_web"
+reviewer = "gpt_astra"
+challenger = "gpt_sol"
+engineer = "codex_engineer"
+
+[org.backups]
+director = ["claude_api_opus"]
+research_manager = ["claude_api_opus"]
+portfolio_manager = ["claude_api_opus"]
+equity = ["claude_api_opus"]
+quant = ["claude_api_opus"]
+macro = ["claude_api_opus"]
+risk = ["claude_api_opus"]
+bull = ["claude_api_opus"]
+bear = ["claude_api_opus"]
+trader = ["claude_api_opus"]
+thesis = ["claude_api_opus"]
+commander = ["claude_api_opus"]
+aggressive = ["claude_api_opus"]
+conservative = ["claude_api_opus"]
+neutral = ["claude_api_opus"]
+web_researcher = []
+reviewer = ["gpt_sol"]
+challenger = ["gpt_astra"]
+engineer = []
