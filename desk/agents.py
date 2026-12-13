@@ -33,7 +33,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, procs
+from . import __version__, config, procs
 from .config import settings
 from .privacy import diagnostic
 
@@ -248,7 +248,7 @@ def _codex_account(binary: str) -> dict | None:
     input stays open, so this reads replies until that one arrives and then ends the process."""
     requests = [
         {"id": 0, "method": "initialize",
-         "params": {"clientInfo": {"name": "research_desk", "title": "Research Desk", "version": "1.0.0"}}},
+         "params": {"clientInfo": {"name": "research_desk", "title": "Research Desk", "version": __version__}}},
         {"method": "initialized"},
         {"id": 1, "method": "account/read", "params": {"refreshToken": False}},
     ]

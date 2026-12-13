@@ -10,8 +10,8 @@ config.toml
 .venv/
 __pycache__/
 *.py[cod]
-# Local tool settings and secrets
-.claude/settings.local.json
+# Local tool settings and secrets (Claude Code's settings and preview config for this folder stay on this computer)
+.claude/
 .env
 .env.*
 *.log

@@ -1,4 +1,6 @@
-"""Start Research Desk from any directory: python D:\\claudeuse\\research-desk\\serve.py"""
+"""Start Research Desk from any directory: <desk folder>\\.venv\\Scripts\\python.exe <desk folder>\\serve.py
+
+start.bat does the same and also opens a browser tab that connects by itself (python -m desk start)."""
 import sys
 from pathlib import Path
 

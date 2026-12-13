@@ -3,7 +3,7 @@ import {
   S, $, $$, esc, md, inl, plain, I, orb, ACT, api, tryApi, post, put, patch, del, toast, hm, dt, md_, pct, num, pos, vendorOf,
   dialog, closeDialog, confirmBox, ratingCls, fairText, STATUS_ZH, VEND, webUrl, srcTitle,
 } from "./core.js";
-import { setTop, pollGlobal, loadQuota } from "./shell.js";
+import { setTop, pollGlobal, loadQuota, updateSide } from "./shell.js";
 
 // After anything that can change which sources work, refresh the sidebar's count and its quota panel together.
 const syncSide = () => Promise.all([pollGlobal(), loadQuota().catch(() => {})]);
@@ -14,12 +14,13 @@ const ratingPill = (r) => (r ? `<span class="rp ${ratingCls(r)}">${esc(r)}</span
 // ======================================================================================== overview
 export async function home() {
   setTop({ crumbs: [{ t: "研究部" }, { t: "总览" }] });
-  const [pr, inbox] = await Promise.all([tryApi("/api/projects"), tryApi("/api/inbox").catch(() => null)]);
+  const [pr, inbox, setup] = await Promise.all([tryApi("/api/projects"), tryApi("/api/inbox").catch(() => null), loadSetup()]);
   const projects = (pr && pr.projects) || [];
   const items = (inbox && inbox.items) || [];
   view().innerHTML = `<div class="page">
     <h1>总览</h1>
-    <p class="lede">每个覆盖项目是一只股票或一个主题；每做一次研究，就多一个版本。研究和写作由 Claude 担任，复核由另一家模型担任，执行端（Codex）只写代码、跑计算。</p>
+    <p class="lede">每个覆盖项目是一只股票或一个主题；每做一次研究，就多一个版本。每个岗位由你在组织页选的模型担任：研究和写作，复核和挑战，执行端只写代码、跑计算。</p>
+    ${setup && !setup.ready ? `<div class="banner amber" style="margin:16px 0 0">${I.alert}<div>${esc(setupTodo(setup))}</div><div class="acts"><a class="btn sm dark" href="#/start">开始使用</a></div></div>` : ""}
     <div class="toolbar" style="margin-top:18px"><button class="btn dark" data-act="new-research">${I.plus}新研究</button><div class="grow"></div></div>
     ${items.length ? `<div class="seclabel">需要你 · ${items.length}</div><div class="card inbox">${items.map(inboxItem).join("")}</div>` : ""}
     <div class="seclabel">覆盖 · ${projects.length}</div>
@@ -197,16 +198,44 @@ export async function org() {
   const units = (S.meta && S.meta.units) || [];
   const byId = Object.fromEntries((o.positions || []).map((p) => [p.id, p]));
   const provs = o.providers || [];
-  const reviewerV = byId.reviewer && byId.reviewer.vendor;
-  const authorV = new Set(["equity", "bull", "bear", "portfolio_manager", "research_manager", "trader", "thesis"].map((r) => byId[r] && byId[r].vendor).filter(Boolean));
+  const set = (r) => byId[r] && byId[r].holder;
+  const reviewerV = set("reviewer") ? byId.reviewer.vendor : "";
+  const authorV = new Set(["equity", "bull", "bear", "portfolio_manager", "research_manager", "trader", "thesis"].filter(set).map((r) => byId[r].vendor));
   const indep = reviewerV && !authorV.has(reviewerV);
+  const empty = (o.positions || []).filter((p) => !p.holder);
+  const banner = !reviewerV
+    ? `<div class="banner amber" style="margin:14px 0 0">${I.alert}<div>复核员还没有安排模型。建议选一家和作者岗位不同的厂商，复核才独立。</div></div>`
+    : `<div class="banner ${indep ? "gold" : "amber"}" style="margin:14px 0 0">${indep ? I.check : I.alert}<div>${indep ? `复核独立：复核员（${esc(VEND[reviewerV] || reviewerV)}）和作者岗位来自不同厂商。` : `复核不独立：复核员和部分作者岗位都用 ${esc(VEND[reviewerV] || reviewerV)}。报告会注明这一点。`}</div></div>`;
   view().innerHTML = `<div class="page">
     <h1>组织</h1>
-    <p class="lede">每个岗位由一个模型担任，可以随时换人；备选只用同一家厂商，不会在背后换成别家。研究和写作用 Claude；复核员和挑战者用另一家，保证复核独立；执行端只写代码、跑计算，不做投资判断：Codex 担任时自己在沙盒里运行代码，换成别的模型时，它写的代码由研究台在同一个沙盒里运行。模型的登录、密钥和可用性在左侧“模型来源”页。</p>
-    <div class="banner ${indep ? "gold" : "amber"}" style="margin:14px 0 0">${indep ? I.check : I.alert}<div>${indep ? `复核独立：复核员（${esc(VEND[reviewerV] || reviewerV)}）和作者岗位来自不同厂商。` : `复核不独立：复核员和部分作者岗位都用 ${esc(VEND[reviewerV] || reviewerV || "同一家")}。报告会注明这一点。`}</div></div>
+    <p class="lede">每个岗位由你选一个模型担任，可以随时换人；备选只用同一家厂商，不会在背后换成别家。建议研究和写作用一家，复核员和挑战者用另一家，保证复核独立；执行端只写代码、跑计算，不做投资判断：Codex 担任时自己在沙盒里运行代码，换成别的模型时，它写的代码由研究台在同一个沙盒里运行。模型的登录、密钥和可用性在左侧“模型来源”页。</p>
+    ${banner}
+    ${empty.length ? `<div class="fillbar">${I.alert}<span>${empty.length} 个岗位还没有安排模型，研究要用到的岗位都安排好才能开始。</span><span class="grow"></span>
+      <label>把空着的岗位都设为<select id="fillProv"><option value="">选一个模型…</option>${providerGroups(provs)}</select></label>
+      <button class="btn sm dark" data-act="org-fill">设置</button></div>` : ""}
     ${units.map((u) => `<div class="org-unit"><div class="seclabel" style="margin-top:0">${esc(u.name)}</div><div class="org-grid">${u.positions.map((id) => posCard(byId[id], provs)).join("")}</div></div>`).join("")}
   </div>`;
 }
+
+// Models grouped by vendor, as <optgroup>s for a <select>.
+function providerGroups(provs, sel = "") {
+  const byV = {};
+  provs.forEach((x) => (byV[x.vendor] = byV[x.vendor] || []).push(x));
+  return Object.entries(byV).map(([v, ps]) => `<optgroup label="${esc(VEND[v] || v)}">${ps.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? "selected" : ""}>${esc(x.label)}${x.available ? "" : "（不可用）"}</option>`).join("")}</optgroup>`).join("");
+}
+
+ACT["org-fill"] = async () => {
+  const v = $("#fillProv").value;
+  if (!v) { toast("先选一个模型", true); return; }
+  const empty = (S.org.positions || []).filter((p) => !p.holder);
+  const label = ((S.org.providers || []).find((x) => x.id === v) || {}).label || v;
+  try {
+    for (const p of empty) await put(`/api/org/${p.id}`, { holder: v, backups: [] });
+    toast(`${empty.length} 个岗位改由 ${label} 担任`);
+  } catch (err) { toast(err.message, true); }
+  org();
+  loadSetup();
+};
 
 // ======================================================================================== model sources
 export async function sources() {
@@ -515,16 +544,12 @@ function effortLine(p) {
 function posCard(p, provs) {
   if (!p) return "";
   const meta = pos(p.id);
-  const sameV = provs.filter((x) => x.vendor === p.vendor && x.id !== p.holder);
-  const opts = (sel) => {
-    const byV = {};
-    provs.forEach((x) => (byV[x.vendor] = byV[x.vendor] || []).push(x));
-    return Object.entries(byV).map(([v, ps]) => `<optgroup label="${esc(VEND[v] || v)}">${ps.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? "selected" : ""}>${esc(x.label)}${x.available ? "" : "（不可用）"}</option>`).join("")}</optgroup>`).join("");
-  };
-  return `<div class="pos-card">
-    <div class="ph">${orb(p.vendor, 34, p.available ? "" : "off")}<div><div class="pn">${esc(p.name || meta.name)}</div><div class="pe">${esc(p.en || meta.en || "")}</div></div></div>
+  const head = `<div class="ph">${orb(p.holder ? p.vendor : "other", 34, p.holder && p.available ? "" : "off")}<div><div class="pn">${esc(p.name || meta.name)}</div><div class="pe">${esc(p.en || meta.en || "")}</div></div></div>
     <div class="pd">${esc(p.duty || meta.duty || "")}</div>
-    <select data-act-change="holder" data-pos="${esc(p.id)}">${opts(p.holder)}</select>
+    <select data-act-change="holder" data-pos="${esc(p.id)}"><option value="" ${p.holder ? "" : "selected"}>未安排</option>${providerGroups(provs, p.holder)}</select>`;
+  if (!p.holder) return `<div class="pos-card unset">${head}<div class="ps"><span class="dot"></span>还没有安排模型：在上面选一个</div></div>`;
+  const sameV = provs.filter((x) => x.vendor === p.vendor && x.id !== p.holder);
+  return `<div class="pos-card">${head}
     <div class="ps ${p.available ? "" : "bad"}"><span class="dot ${p.available ? "ok" : "bad"}"></span>${p.available ? "可用" : esc(String(p.status || "不可用").slice(0, 80))}${p.default && p.default !== p.holder ? ` · 默认 ${esc(p.default)}` : ""}</div>
     ${effortLine(p)}
     ${runnerLine(p.runner)}
@@ -546,8 +571,9 @@ document.addEventListener("change", async (e) => {
         const np = (S.org.providers || []).find((x) => x.id === v);
         return bp && np && bp.vendor === np.vendor && b !== v;
       });
-      await put(`/api/org/${p.id}`, { holder: v, backups: keep });
-      toast(`${p.name} 改由 ${((S.org.providers || []).find((x) => x.id === v) || {}).label || v} 担任`);
+      await put(`/api/org/${p.id}`, { holder: v, backups: v ? keep : [] });
+      toast(v ? `${p.name} 改由 ${((S.org.providers || []).find((x) => x.id === v) || {}).label || v} 担任` : `${p.name} 现在没有安排模型`);
+      loadSetup();
     } else if (el.dataset.actChange === "effort") {
       await put(`/api/org/${p.id}/effort`, { effort: el.value });
       toast(`${p.name} 的思考强度改为“${effortName(p, el.value)}”`);
@@ -567,6 +593,77 @@ ACT["prov-refresh"] = async () => {
   await tryApi("/api/providers/refresh", { method: "POST", body: {} });
   await syncSide();
   rerender();
+};
+
+// ======================================================================================== 开始使用
+// What a new desk still needs (GET /api/setup, desk/onboarding.py): programs, logins, positions, a data check.
+export async function loadSetup() {
+  S.setup = await tryApi("/api/setup").catch(() => S.setup || null);
+  updateSide();
+  return S.setup;
+}
+function setupTodo(s) {
+  const todo = [];
+  if (!s.node.ok) todo.push("安装 Node.js");
+  if (!(s.clis || []).some((c) => c.signed_in)) todo.push("登录至少一家模型");
+  if (s.positions.unset.length) todo.push(`给 ${s.positions.unset.length} 个岗位安排模型`);
+  if (s.positions.unavailable.length) todo.push(`${s.positions.unavailable.length} 个岗位的模型不可用`);
+  return `还有准备工作没完成：${todo.join("，") || "见开始使用页"}。`;
+}
+export async function start() {
+  setTop({ crumbs: [{ t: "研究部" }, { t: "开始使用" }], extra: `<button class="btn sm" data-act="setup-refresh">${I.refresh}重新检测</button>` });
+  const s = await api("/api/setup");
+  S.setup = s;
+  updateSide();
+  const clis = s.clis || [];
+  const signed = clis.filter((c) => c.signed_in);
+  const ck = S.setupCheck;
+  const step = (n, ok, title, tag, body) => `<div class="step ${ok === true ? "ok" : ok === false ? "todo" : ""}"><div class="n">${ok === true ? I.check : n}</div>
+    <h3>${esc(title)}${tag ? `<span class="tag">${esc(tag)}</span>` : ""}</h3><div class="body">${body}</div></div>`;
+  const row = (ok, main, sub = "") => `<div class="row"><span class="dot ${ok ? "ok" : "bad"}"></span><div><div>${main}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div></div>`;
+  const tools = s.node.ok && s.browser.ok;
+  const posOk = !s.positions.unset.length && !s.positions.unavailable.length;
+  const names = (ids) => ids.map((r) => esc(pos(r).name)).join("、");
+  view().innerHTML = `<div class="page">
+    <h1>开始使用</h1>
+    <p class="lede">研究台在你自己的电脑上运行，用你已有的 Claude、ChatGPT 或 Google 订阅调用模型，不需要另外购买 API。按下面四步准备好，就可以开始第一项研究。</p>
+    <div class="steps">
+      ${step(1, tools, "本机程序", tools ? "已就绪" : "还缺", `<div class="rows">
+        ${row(true, `<b>Python</b> ${esc(s.python.version)}`)}
+        ${row(s.node.ok, `<b>Node.js</b>${s.node.ok ? "" : " · 没有找到"}`, s.node.ok ? "估值、风险和组合计算用它运行。" : `估值、风险和组合计算要用它。在 PowerShell 里运行 <span class="cmd">${esc(s.node.install)}</span>，装好后关掉研究台窗口，再双击 start.bat。`)}
+        ${row(s.browser.ok, `<b>浏览器</b>${s.browser.ok ? "" : " · 没有找到"}`, s.browser.ok ? `生成 PDF 报告用：${esc(s.browser.path)}` : "生成 PDF 报告要用 Microsoft Edge 或 Google Chrome（Windows 自带 Edge）。也可以在 config.toml 的 [paths] edge 写上浏览器的路径。")}
+      </div>`)}
+      ${step(2, signed.length > 0, "登录模型", signed.length ? `已登录 ${signed.length} 家` : "还没有登录", `
+        研究台通过各家的命令行工具（CLI）调用模型。它登录的是研究台自己的一份，不影响你在这台电脑上原有的登录。至少登录一家；想让复核独立，登录两家。
+        <div class="rows">${clis.map((c) => row(c.signed_in, `<b>${esc(c.name)}</b> · ${esc(c.account)} 账户 · ${c.signed_in ? "已登录" : c.found ? "已安装，还没有登录" : "没有安装"}`,
+          esc(c.what) + (c.found ? "" : `<br>安装：<span class="cmd">${esc(c.install)}</span>，装好后点右上角“重新检测”。`))).join("")}</div>
+        <div class="acts"><a class="btn sm dark" href="#/sources">到「模型来源」页登录</a><span class="muted" style="font-size:13px">DeepSeek 等模型也可以在那里填 API 密钥。</span></div>`)}
+      ${step(3, posOk, "安排岗位", `${s.positions.set}/${s.positions.total} 已安排`, `
+        研究部的每个岗位（研究总监、多空研究员、复核员、执行端等）由你选一个模型担任。可以一个个选，也可以在组织页把空着的岗位一次设成同一个模型。
+        ${s.positions.unset.length ? `<div class="rows">${row(false, `还没有安排：${names(s.positions.unset)}`)}</div>` : ""}
+        ${s.positions.unavailable.length ? `<div class="rows">${row(false, `已安排但不可用：${names(s.positions.unavailable)}`, "多半是对应的模型还没有登录。")}</div>` : ""}
+        <div class="acts"><a class="btn sm dark" href="#/org">打开组织</a></div>`)}
+      ${step(4, ck ? ck.ok : null, "检查取数和计算", ck ? (ck.ok ? "正常" : "有问题") : "可选", `
+        从 Yahoo Finance 取一小段行情，再用内置的 TradingAgents 计算代码算一次风险指标，确认取数和计算都能用。只要几秒钟，不调用模型。
+        <div class="acts"><button class="btn sm" data-act="setup-check">${ck ? "再检查一次" : "检查"}</button><span class="check-out ${ck ? (ck.ok ? "ok" : "bad") : ""}" id="checkOut">${ck ? esc(ck.detail) : ""}</span></div>`)}
+    </div>
+    <div class="toolbar" style="margin-top:22px"><button class="btn dark" data-act="new-research">${I.plus}开始第一项研究</button>
+      <span class="muted" style="font-size:13.5px">${s.ready ? "都准备好了。" : "上面还有没完成的步骤，研究可能会停在缺模型的岗位。"}</span></div>
+  </div>`;
+}
+ACT["setup-check"] = async (el) => {
+  el.disabled = true;
+  const out = $("#checkOut");
+  out.className = "check-out";
+  out.textContent = "正在取数和计算…";
+  try { S.setupCheck = await post("/api/setup/check"); } catch (e) { S.setupCheck = { ok: false, detail: e.message }; }
+  if (S.route.name === "start") start();
+};
+ACT["setup-refresh"] = async () => {
+  toast("重新检测…");
+  await tryApi("/api/providers/refresh", { method: "POST", body: {} });
+  await syncSide();
+  if (S.route.name === "start") start();
 };
 
 // ======================================================================================== performance

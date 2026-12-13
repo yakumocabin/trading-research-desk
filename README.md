@@ -5,7 +5,7 @@
 
 它把三样东西合在一起：
 
-- **trading-agents skill**：数据脚本、估值与量化脚本（TradingAgents v1 的计算代码），以及各角色的要求。角色要求在运行时直接读取，skill 改了，这里跟着变。
+- **trading-agents skill**（`skill/`）：数据脚本、估值与量化脚本（TradingAgents v1 的计算代码），以及各角色的要求。角色要求在运行时直接读取，改了 `skill/` 里的文件，这里跟着变。
 - **600036 报告的格式**：样式表和图表代码直接取自那份 PDF 的构建脚本。
 - **ResearchOS 的组织方式**，按金融研究的需要取舍：
   - 研究部的组织、绩效、资料库；
@@ -15,23 +15,57 @@
   - 右栏的阶段卡、规格卡、异议台账；
   - 总助理。
 
+## 需要什么
+
+- Windows 10 或 11。
+- Python 3.11 或更新的版本。没有的话，`install.bat` 可以用 winget 帮你装。
+- Node.js：估值、风险和组合计算用它运行。同样可以用 winget 装。
+- Microsoft Edge 或 Google Chrome：生成 PDF 报告用，Windows 自带 Edge。
+- 至少一家模型，用你已有的订阅，不需要另外购买 API：
+  - Claude 订阅（Pro 或 Max），通过 Claude Code 命令行工具；
+  - ChatGPT 订阅（Plus 或 Pro），通过 Codex 命令行工具。执行端的沙盒也靠 Codex：不管执行端由谁担任，都要装 Codex（只用沙盒时不需要登录）；
+  - Google 账户，通过 Antigravity（`agy`），可以不装；
+  - 也可以用 DeepSeek、通义千问、Anthropic、Google AI Studio 的 API 密钥，按调用计费。
+
+## 安装
+
+1. 下载：在 GitHub 页面点 **Code → Download ZIP**（或者在 Releases 里下载 zip），解压到一个文件夹，例如 `D:\research-desk`。会用 git 的也可以 `git clone`。
+   解压之前，可以先右键 zip 文件 → 属性 → 勾选“解除锁定”，这样双击 `.bat` 时 Windows 不会每次都提示“无法验证发布者”。
+2. 双击 **`install.bat`**。它会找到 Python，在研究台目录里建一个 `.venv`，装好需要的 Python 包，然后检查 Node.js 和各家的命令行工具，缺什么就告诉你怎么装（安装和启动窗口里的提示是英文的）：
+
+   ```powershell
+   winget install OpenJS.NodeJS.LTS            # Node.js
+   npm install -g @anthropic-ai/claude-code     # Claude Code（装了 Claude 桌面版的可以不装）
+   npm install -g @openai/codex                 # Codex
+   ```
+
+   Antigravity 到 Google Antigravity 的官网下载安装。
+
 ## 启动
 
-```powershell
-D:\claudeuse\research-desk\.venv\Scripts\python.exe D:\claudeuse\research-desk\serve.py
-```
+双击 **`start.bat`**。它启动研究台，并在浏览器里打开一个已经连上的页面，不用填任何令牌。那个黑色窗口就是研究台本身：关掉它，研究台就停止。
 
-浏览器打开 <http://127.0.0.1:8765>，第一次会要 API 令牌。令牌在 `data\api_token.txt` 里，用记事本打开复制即可；下面这条命令会显示这个文件的位置：
+- 研究台已经在运行时，再双击 `start.bat` 只会打开一个新的、已连上的页面。
+- 浏览器打开的链接里带一次性的连接码：只能用一次，10 分钟内有效。连接码换来的是研究台的访问令牌，保存在这个浏览器里；令牌本身不会出现在链接和浏览历史里。
+- 想在另一个浏览器里用：在研究台目录运行 `.venv\Scripts\python.exe -m desk link`，把它打印的链接复制过去。也可以在连接对话框里粘贴访问令牌，它在 `data\api_token.txt` 里（`-m desk token` 显示这个文件的位置）。
+- 服务只监听 127.0.0.1，别的电脑访问不到。API 文档在 <http://127.0.0.1:8765/docs>。
+- 端口 8765 被别的程序占用时，在研究台目录新建 `config.toml`，写上 `[server]` 和 `port = 8770`（或别的数字）。
+- 更新研究台后（`git pull` 或换了新的 zip），`start.bat` 发现 `requirements.txt` 变了，会先自动装好新的 Python 包。
 
-```powershell
-D:\claudeuse\research-desk\.venv\Scripts\python.exe -m desk token
-```
+## 第一次使用
 
-（在 `D:\claudeuse\research-desk` 目录下运行。）服务只监听 127.0.0.1。API 文档在 <http://127.0.0.1:8765/docs>。
+第一次打开时，页面是左侧的 **开始使用**，按四步准备：
+
+1. **本机程序**：Node.js 和浏览器都找到了没有。
+2. **登录模型**：到“模型来源”页点“登录”。研究台登录的是它自己的一份，不影响你在这台电脑上原有的 Claude Code、Codex 和 Antigravity 登录。
+3. **安排岗位**：到“组织”页，给每个岗位选一个模型。研究台一开始不替你安排任何模型，由你决定哪个岗位用哪家。可以一个个选，也可以用页面顶部的“把空着的岗位都设为 …”一次设好，再单独调整。下面“岗位与模型”一节有建议的安排。
+4. **检查取数和计算**：从 Yahoo Finance 取一小段行情，用内置的计算代码算一次，确认都能用。不调用模型。
+
+准备好后点“新研究”，输入代码（如 600036.SS、0700.HK、AAPL）开始。
 
 ## 让模型上岗
 
-研究和写作岗位默认由 Claude 担任，复核员和挑战者由 GPT 担任，执行端默认由 Codex 担任。研究台要先登录这两家，这些岗位才可用。没接上的岗位显示“不可用”，正式研究会停在“岗位不可用”，**不会悄悄换成别家模型**，因为那样会破坏复核的独立性。
+每个岗位用哪个模型由你在“组织”页选，研究台不预先安排。还没有安排模型、或者模型没接上的岗位，正式研究会停在那里等你处理，**不会悄悄换成别家模型**，因为那样会破坏复核的独立性。
 
 研究台用自己专用的登录，和你自己电脑上的 Claude Code、Codex、Antigravity 分开：
 
@@ -57,7 +91,9 @@ Claude 还有一个同厂商备份：**Anthropic API**。在“模型来源”�
 
 ## 岗位与模型
 
-| 组 | 岗位 | 默认担任 |
+研究台不预先安排模型。下表是建议的安排，也是 v1.0 的默认：研究和写作用一家，复核员和挑战者用另一家，复核才独立。
+
+| 组 | 岗位 | 建议 |
 |---|---|---|
 | 研究组 | 研究总监 | Claude Opus 5.5 |
 | | 网络研究员 | Claude Sonnet 5.5 · 联网 |
@@ -73,7 +109,8 @@ Claude 还有一个同厂商备份：**Anthropic API**。在“模型来源”�
 | | 总助理 | Claude Opus 5.5 |
 
 - **Fable 5.2**：研究总监、研究经理和组合经理原本由 Claude Fable 5.2 担任。现在的订阅用 Fable 要另外购买用量额度（usage credits），所以改由 Opus 5.5 担任。开通额度后，可以在“组织”页把它们换回 Fable，先在 Fable 卡片上点“测试”确认。
-- **谁说了算**：先看项目页的覆盖设置，再看“组织”页的设置（存在 `data/org.json`），最后用 `config.toml` 的 `[org]` 默认值。
+- **谁说了算**：先看项目页的覆盖设置，再看“组织”页的设置（存在 `data/org.json`），最后看 `config.toml` 的 `[org]`（默认什么都不写，岗位就空着）。
+- **从 v1.0 升级**：第一次用 v2 启动时，你没在“组织”页改过的岗位，会写成 v1.0 的默认担任者和备份，原来的安排不变；以后可以在“组织”页随时改，或者选“未安排”。
 - **备份**：备份只能是同一家厂商的模型。担任者不可用时，按顺序换成备份；备份也都不可用，岗位就标“不可用”，研究停下来等你处理。
 - **思考强度**（effort）：在“组织”页每张岗位卡片上调，档位用担任者那家厂商自己的叫法，默认都是第三档（Claude 的 High，GPT 的“高”），存在 `data/org.json`。越高想得越深，也越慢、越耗额度。这个岗位的所有调用都按这一档：流水线、聊天、任务、格式修正，执行端写代码也是；担任者和备份各按自己有的最近一档运行，换担任者时岗位的档位不变。
   - Claude（智能体和 API）：Low / Medium / High / Extra / Max，和 Claude 应用里的叫法一样（Extra 在 API 和命令行里写作 `xhigh`）。
@@ -90,7 +127,7 @@ Claude 还有一个同厂商备份：**Anthropic API**。在“模型来源”�
 
 ## 页面
 
-**侧栏**：额度；研究部（收件箱、组织、绩效、资料库）；正在工作的岗位；覆盖项目；最下面是总助理。
+**侧栏**：额度；研究部（总览、组织、模型来源、绩效、资料库、开始使用）；正在工作的岗位；覆盖项目；最下面是总助理。“开始使用”上有个小圆点时，说明还有准备工作没完成（缺程序、没登录、岗位没安排或模型不可用）。
 
 **收件箱（首页）**：所有需要你处理的事，例如：
 
@@ -130,8 +167,11 @@ Claude 还有一个同厂商备份：**Anthropic API**。在“模型来源”�
 
 **组织**：
 
-- 每个岗位的担任者、备份和思考强度，可以直接改；
+- 每个岗位的担任者、备份和思考强度，可以直接改；担任者选“未安排”就把模型拿掉；
+- 还有空着的岗位时，顶部可以把它们一次都设成同一个模型；
 - 页面顶部会提醒复核是否还独立。
+
+**开始使用**：本机程序、模型登录、岗位安排的状态，以及一次取数和计算的检查（见上文“第一次使用”）。
 
 **模型来源**（侧栏“组织”下面一项）：
 
@@ -239,7 +279,7 @@ Claude 还有一个同厂商备份：**Anthropic API**。在“模型来源”�
 ## 给你的程序用
 
 ```python
-import sys; sys.path.insert(0, r"D:\claudeuse\research-desk\clients")
+import sys; sys.path.insert(0, r"D:\research-desk\clients")   # 换成你的研究台目录
 from research_desk_client import Desk
 
 desk = Desk()                                  # 读取 data\api_token.txt
@@ -283,11 +323,11 @@ t = desk.create_task(run["id"], "用 11% 股权成本重算估值", owner="equit
 
 ## 配置
 
-`config.example.toml` 是完整的默认配置（模型来源、岗位、备份、路径），不要改它。要改什么，就写进 `config.toml`，它会覆盖同名的项，例如：
+`config.example.toml` 是完整的默认配置（模型来源、岗位、备份、路径），不要改它。要改什么，就写进 `config.toml`（自己新建，放在研究台目录），它会覆盖同名的项，例如：
 
 ```toml
 [org]
-reviewer = "deepseek"            # 复核员默认换成 DeepSeek（先在“模型来源”页填密钥）
+reviewer = "deepseek"            # 预设复核员为 DeepSeek（先在“模型来源”页填密钥）；组织页的选择优先
 
 [providers.kimi]                 # 加一个 OpenAI 兼容来源
 kind = "openai_compat"
@@ -321,12 +361,17 @@ api_key_env = "MOONSHOT_API_KEY"
 ## 文件
 
 ```
+LICENSE              MIT 许可
+install.bat          安装：Python 虚拟环境（.venv）和 Python 包，检查 Node.js 和各家 CLI（scripts/install.ps1）
+start.bat            启动研究台并打开已连上的浏览器页面
 config.example.toml  默认配置；config.toml 只写你要覆盖的项
+skill/               trading-agents skill 的副本：角色要求（references/）、数据和计算脚本（scripts/）
+vendor/              TradingAgents 的代码（Apache-2.0）：v0.7.1 的数据层、v1.0.2 的计算代码，见 vendor/README.md
 data/
   api_token.txt      API 令牌（不要外传）
   model_keys.json    界面里填的 API 密钥（Windows 下加密）
   agents/            研究台专用的 Claude Code 登录（claude/）、Codex 登录与沙盒设置（codex/）、Antigravity 的家目录（antigravity/），由 CLI 自己保存
-  org.json           组织页改过的岗位担任者
+  org.json           组织页安排的岗位担任者、备份和思考强度
   projects/          覆盖项目（台账编号、岗位覆盖、默认值）
   commander.json     总助理对话；today.json 今天清单；prices.json 收盘价缓存；feedback.jsonl 你的反馈
 runs/<id>/           每次研究：
@@ -343,11 +388,14 @@ clients/             Python 客户端
 docs/                v2-design.md 设计 · v2-backend-notes.md 接口与实现说明
 ```
 
-命令行（在 `D:\claudeuse\research-desk` 下用 `.venv\Scripts\python.exe -m desk …`）：
+命令行（在研究台目录下用 `.venv\Scripts\python.exe -m desk …`）：
 
 | 命令 | 作用 |
 |---|---|
-| `serve` | 启动服务 |
+| `start` | 启动服务并打开已连上的浏览器页面（`start.bat` 就是这条）；已经在运行时只打开页面 |
+| `open` · `link` | 给正在运行的研究台打开一个已连上的页面 · 打印一个一次性连接链接，给别的浏览器用 |
+| `serve` | 只启动服务 |
+| `deps` | 把 `requirements.txt` 装进 `.venv` |
 | `token` | 显示令牌文件的位置 |
 | `providers` | 查看哪些模型可用 |
 | `run 600036.SS [--project P]` | 不开服务直接跑一次研究 |
@@ -355,5 +403,18 @@ docs/                v2-design.md 设计 · v2-backend-notes.md 接口与实现�
 | `report <id> [--draft]` | 重建报告 |
 | `migrate` | 把旧运行归入覆盖项目、补建台账 |
 | `clone <id> --project P` | 把一次研究复制到另一个项目 |
+
+## 许可
+
+研究台按 MIT 许可发布，见 [LICENSE](LICENSE)。`vendor/` 里的第三方代码保留它自己的许可，见下文。
+
+## 第三方代码
+
+`vendor/` 里是 [TradingAgents](https://github.com/TauricResearch/TradingAgents)（TauricResearch）的部分代码，按 Apache License 2.0 随研究台分发，许可证原文在各自的文件夹里：
+
+- v0.7.1 的数据层（`tradingagents/dataflows`），原样复制；
+- v1.0.2 的计算代码（估值、风险、指标、组合优化等），打包成一个文件 `compute.mjs`，计算结果和原版一致。
+
+版本、提交号和重新打包的方法见 `vendor/README.md`。`skill/references/` 里的角色和方法说明，改写自 TradingAgents v0.7.1 的提示词和 v1.0.2 的 `specs`（同样是 Apache License 2.0），每个文件开头注明了出处。
 
 本系统的输出仅供研究参考，不构成投资建议。

@@ -19,8 +19,8 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
-from desk import (agents, commander, config, dashboard, ground, inbox, jobs, ledger, org, outputs, performance, pipeline,
-                  prices, procs, projects, providers, quota, render, repository, room, sandbox, today)
+from desk import (agents, commander, config, dashboard, ground, inbox, jobs, ledger, onboarding, org, outputs, performance,
+                  pipeline, prices, procs, projects, providers, quota, render, repository, room, sandbox, today)
 from desk.privacy import diagnostic, redact
 from desk.store import Run, _write_json, now
 
@@ -37,9 +37,12 @@ class DeskTest(unittest.TestCase):
         self.mock(config, "ROOT", self.tmp)
         shutil.copyfile(root / "config.example.toml", self.tmp / "config.example.toml")
         overrides = self.tmp / "local.toml"
+        # A new desk has no holders (org.py); these tests run with the ones a desk came with before, preset in config.
+        preset = ("[org]\n" + "".join(f"{r} = {json.dumps(h)}\n" for r, h in org._LEGACY.items()) + "[org.backups]\n"
+                  + "".join(f"{r} = {json.dumps(b)}\n" for r, b in org._LEGACY_BACKUPS.items()))
         overrides.write_text('[paths]\nruns_dir = ' + json.dumps(str(self.tmp / "runs")) +
                              '\nskill_dir = ' + json.dumps(str(self.tmp / "skills")) +
-                             '\n[roles]\ndefault = ["bogus"]\n', encoding="utf-8")
+                             '\n[roles]\ndefault = ["bogus"]\n' + preset, encoding="utf-8")
         self.mock(config, "CONFIG", overrides)
         self.mock(config, "DATA", self.tmp / "data")
         self.mock(config, "TOKEN_FILE", self.tmp / "fixture-token")
@@ -120,6 +123,107 @@ class DeskTest(unittest.TestCase):
                          ("gpt_sol", ["gpt_astra"], "org"))
         with self.assertRaises(ValueError):
             org.update("equity", "gpt_sol", ["claude_opus"])
+
+    def empty_org(self):
+        """config.toml presets no model, as config.example.toml ships: every position starts empty."""
+        cfg = config.settings()["org"]
+        cfg.clear()
+        cfg["backups"] = {}
+
+    def test_new_desk_positions_start_empty(self):
+        self.empty_org()
+        config.settings()["paths"]["runs_dir"] = str(self.tmp / "no-runs")  # no run yet either
+        self.assertEqual(org.adopt_legacy_defaults(), 0)
+        self.assertEqual(json.loads((config.DATA / "org.json").read_text(encoding="utf-8")), {"version": org.ORG_VERSION})
+        p = org.position("equity")
+        self.assertEqual((p["holder"], p["available"], p["status"], p["source"]), ("", False, org.NOT_SET, "none"))
+        self.assertIsNone(org.position("engineer")["runner"])
+        self.assertEqual(org.assignment("reviewer"), ("", [], "none"))
+        blocked = org.preflight(self.run)
+        self.assertEqual({b["role"] for b in blocked}, set(org.ROLES))
+        self.assertTrue(all(b["provider"] == "" and b["reason"] == org.NOT_SET for b in blocked))
+        self.assertEqual(self.server.providers()["roles"]["equity"], [])
+        self.assertEqual(self.server.organization()["positions"][0]["holder"], "")
+        with patch.object(pipeline.Pipeline, "stage_frame", side_effect=AssertionError("禁止启动阶段")):
+            pipeline.Pipeline(self.run).execute()
+        self.assertEqual(self.run.state()["status"], "blocked")
+        # Choosing a model, then taking it away again (the effort set meanwhile stays with the position).
+        org.update("equity", "gpt_sol", ["gpt_astra"])
+        org.set_effort("equity", "high")
+        self.assertEqual(org.assignment("equity"), ("gpt_sol", ["gpt_astra"], "org"))
+        self.assertEqual(org.update("equity", "", [])["holder"], "")
+        self.assertEqual(json.loads((config.DATA / "org.json").read_text(encoding="utf-8"))["equity"], {"effort": "high"})
+        with self.assertRaises(ValueError):
+            org.update("nobody", "", [])
+        # A second start does nothing: the desk is marked.
+        self.assertEqual(org.adopt_legacy_defaults(), 0)
+        self.assertEqual(org.assignment("bull"), ("", [], "none"))
+
+    def test_desk_from_before_keeps_the_models_it_ran_with(self):
+        self.empty_org()
+        config.settings()["org"]["bear"] = "gpt_sol"  # a preset in config.toml wins over the old defaults
+        config.DATA.mkdir(parents=True, exist_ok=True)
+        (config.DATA / "org.json").write_text(json.dumps({"director": {"holder": "gpt_astra", "effort": "max"},
+                                                          "quant": {"effort": "low"},
+                                                          "risk": {"holder": "claude_sonnet", "backups": []}}),
+                                              encoding="utf-8")
+        written = org.adopt_legacy_defaults()
+        saved = json.loads((config.DATA / "org.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["version"], org.ORG_VERSION)
+        self.assertEqual(saved["director"], {"holder": "gpt_astra", "effort": "max", "backups": ["claude_api_opus"]})
+        self.assertEqual(saved["quant"], {"effort": "low", "holder": "claude_opus", "backups": ["claude_api_opus"]})
+        self.assertEqual(saved["risk"], {"holder": "claude_sonnet", "backups": []})
+        self.assertEqual(saved["bear"], {"backups": ["claude_api_opus"]})  # no holder saved: the preset holds it
+        self.assertEqual(written, len(org._LEGACY) - 3)  # director and risk had theirs; bear has the preset
+        self.assertEqual(org.assignment("bear"), ("gpt_sol", [], "default"))  # a Claude backup never serves GPT
+        self.assertEqual(org.assignment("engineer"), ("codex_engineer", [], "org"))
+        self.assertEqual(org.assignment("reviewer"), ("gpt_astra", ["gpt_sol"], "org"))
+        self.assertEqual(org.adopt_legacy_defaults(), 0)
+
+    def test_desk_with_runs_but_no_org_file_keeps_the_old_models(self):
+        self.empty_org()  # self.run exists: a desk that ran studies before org.json existed
+        self.assertEqual(org.adopt_legacy_defaults(), len(org._LEGACY))
+        self.assertEqual(org.assignment("equity"), ("claude_opus", ["claude_api_opus"], "org"))
+        self.assertFalse(org.preflight(self.run))
+
+    def test_connect_link_trades_a_one_time_code_for_the_token(self):
+        from desk import connect
+        self.mock(connect, "_CODES", {})
+        self.mock(connect, "_FAILED", [0])
+        url = self.server.connect_link()["url"]
+        code = url.split("#connect=")[1]
+        self.assertEqual(url, f"http://127.0.0.1:{config.settings()['server']['port']}/#connect={code}")
+        self.assertEqual(self.server.connect_browser(self.server.ConnectCode(code=code)), {"token": config.api_token()})
+        with self.assertRaises(HTTPException) as used:
+            self.server.connect_browser(self.server.ConnectCode(code=code))  # once only
+        self.assertEqual(used.exception.status_code, 403)
+        self.assertNotIn(config.api_token(), str(used.exception.detail))
+        old = connect.new_code()
+        connect._CODES[old] = time.time() - 1  # past its 10 minutes
+        self.assertFalse(connect.redeem(old))
+        fresh = connect.new_code()
+        for _ in range(connect.MAX_FAILED):
+            connect.redeem("guess")
+        self.assertFalse(connect.redeem(fresh))  # too many wrong codes drop every open one
+
+    def test_setup_state_for_the_start_page(self):
+        self.empty_org()
+        self.mock(onboarding, "node_path", lambda: None)  # no Node.js on this computer
+        s = self.server.setup_state()
+        self.assertFalse(s["ready"])
+        self.assertFalse(s["node"]["ok"])
+        self.assertEqual(s["positions"]["set"], 0)
+        self.assertEqual(len(s["positions"]["unset"]), s["positions"]["total"])
+        self.assertEqual([c["kind"] for c in s["clis"]], [k for k in agents.KINDS if any(p.kind == k for p in self.pool.values())])
+        org.update("equity", "gpt_sol", [])
+        self.assertEqual(self.server.setup_state()["positions"]["set"], 1)
+        self.mock(ground, "ta", lambda args, timeout=0: (0, "| metric | value |"))
+        self.assertTrue(self.server.setup_check()["ok"])
+        self.mock(ground, "ta", lambda args, timeout=0: (1, "Traceback: no network"))
+        got = self.server.setup_check()
+        self.assertFalse(got["ok"])
+        self.assertIn("Node.js", got["detail"])
+        self.assertIn("no network", got["detail"])
 
     def test_preflight_block_then_resume_dispatch(self):
         p = self.pool["claude_sonnet_web"]
@@ -1060,10 +1164,12 @@ class DeskTest(unittest.TestCase):
         os.utime(page, (time.time() + 5, time.time() + 5))
         self.assertEqual(repository.search("净息差")["reports"], [])
 
-    def test_all_api_routes_authenticated_except_health(self):
+    def test_all_api_routes_authenticated_except_health_and_connect(self):
+        # /api/connect trades a one-time code from start.bat for the token, so it cannot ask for the token itself.
         routes = [r for r in self.server.app.routes if r.path.startswith("/api/")]
         for r in routes:
-            self.assertEqual(any(d.call == self.server.auth for d in r.dependant.dependencies), r.path != "/api/health", r.path)
+            self.assertEqual(any(d.call == self.server.auth for d in r.dependant.dependencies),
+                             r.path not in ("/api/health", "/api/connect"), r.path)
 
     def test_price_cache_and_bounded_wait(self):
         release = threading.Event()

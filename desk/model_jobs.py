@@ -20,6 +20,9 @@ def ask(role: str, project: dict | None, prompt: str, owner: str, cwd: Path | No
     reasons = []
     for name in [holder, *backups]:
         procs.check(owner)
+        if not name:
+            reasons.append(org.NOT_SET)
+            continue
         provider = providers.registry().get(name)
         if provider is None:
             reasons.append(f"{name} 未配置")

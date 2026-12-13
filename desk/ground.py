@@ -1,7 +1,7 @@
 """Ground: run the trading-agents skill's data and valuation scripts, register each output as a source.
 
-Every file a role may cite becomes a source S# (sources.json). Scripts run with the TradingAgents venv,
-exactly as the skill runs them.
+Every file a role may cite becomes a source S# (sources.json). The scripts (skill/scripts, with the TradingAgents code
+in vendor/) run with [paths] ta_python, by default the desk's own Python, exactly as the skill runs them.
 """
 from __future__ import annotations
 

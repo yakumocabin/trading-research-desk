@@ -18,6 +18,7 @@ export function renderSide() {
       <a class="nav" data-nav="sources" href="#/sources">${I.plug}<span>模型来源</span></a>
       <a class="nav" data-nav="performance" href="#/performance">${I.check}<span>绩效</span></a>
       <a class="nav" data-nav="repository" href="#/repository">${I.doc}<span>资料库</span></a>
+      <a class="nav" data-nav="start" href="#/start">${I.play}<span>开始使用</span><span class="need-dot" id="setupDot" hidden></span></a>
     </div>
     <div class="side-sec"><div class="sec-t">正在工作</div><div class="working" id="workingList"></div></div>
     <div class="side-sec"><div class="sec-t">覆盖<button data-act="new-research" title="新研究">+</button></div><div id="projList"></div></div>
@@ -64,8 +65,10 @@ export function updateSide() {
         ${p.status === "paused" ? `<span class="tag">暂停</span>` : p.kind === "沙盒" ? `<span class="tag">沙盒</span>` : (p.latest && p.latest.rating ? `<span class="rt">${esc(p.latest.rating)}</span>` : "")}
       </a>`).join("") || `<div class="proj empty">还没有覆盖项目，点 + 开始第一项研究</div>`;
   }
-  // nav state
+  // nav state; a dot on 开始使用 while the desk still needs something (pages.js loadSetup)
   document.querySelectorAll(".nav").forEach((a) => a.classList.toggle("on", a.dataset.nav === S.route.name));
+  const sd = $("#setupDot");
+  if (sd) { sd.hidden = !(S.setup && !S.setup.ready); sd.title = "还有准备工作没完成"; }
   // commander badge
   const n = (S.inbox && S.inbox.count) || 0;
   const nb = $("#needBadge");

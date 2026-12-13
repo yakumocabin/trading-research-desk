@@ -41,7 +41,7 @@ v1 是一条固定流水线：研究总监 → 取证 → 专家 → 多空 → 
 - 是否可用及原因。`claude_cli`、`codex` 和 `antigravity` 用研究台专用的登录（`desk/agents.py`）：研究台问 CLI 自己有没有登录（`claude auth status --json`；Codex app-server 的 `account/read`，失败时用 `codex login status`；`agy login --status`，再用 `agy models` 看这个账户能用哪些模型，缓存 30 分钟），结果按 CLI 缓存 5 分钟，同一个 CLI 的各个模型共享。Antigravity 的账户用不了某张卡片的模型时，只有那张卡片不可用。API 类只检查有没有密钥，不联网。用户在“模型来源”页点“测试”时，API 来源才请求厂商的 `/models`，确认密钥有效、配置的模型名在列表里；CLI 来源让模型回复一个词。
 - `how_to_enable`：不可用时告诉用户怎么启用的一句中文，例如“在「模型来源」页点「登录」，用你的 Claude 账户登录研究台”。API 来源在 `describe()` 里带 `key`（是否已设、来源、结尾 4 位）；CLI 来源带 `login`（是否登录、方式、套餐、邮箱、旧令牌、登录窗口的状态，以及在自己终端里登录的命令）。
 
-**配置合并**：`settings()` 以 `config.example.toml` 为底，再深度合并用户的 `config.toml`。这样新增的来源和 `[org]` 默认值会自动出现，用户改过的值保持不变。v1 的 `[roles]` 段不再使用；有它也忽略。
+**配置合并**：`settings()` 以 `config.example.toml` 为底，再深度合并用户的 `config.toml`。这样新增的来源会自动出现，用户改过的值保持不变。v1 的 `[roles]` 段不再使用；有它也忽略。
 
 ### 1.2 岗位（positions）与担任者（holders）
 
@@ -50,9 +50,11 @@ v1 是一条固定流水线：研究总监 → 取证 → 专家 → 多空 → 
 - `engineer` 执行端（Engineer）：写代码、跑计算、取数据，不做投资判断。默认由 Codex 担任，`workspace-write` 沙盒。
 - `commander` 总助理（Commander）：照看所有覆盖项目和你的一天。
 
-默认担任者（config `[org]`）：
+**岗位一开始都空着**（2026-12-13 起）：`config.example.toml` 的 `[org]` 和 `[org.backups]` 是空的，由用户在组织页给每个岗位选模型（也可以把空着的岗位一次设成同一个模型），或在 `config.toml` 里预设。没有担任者的岗位 `source` 是 `"none"`，状态写“还没有安排模型”，预检把它当作不可用。v1.0 留下的研究台（有 `data/org.json` 或运行记录）第一次用 v2 启动时，`org.adopt_legacy_defaults()` 把下表写进 `org.json` 里用户没设过的岗位，原来的安排不变；`org.json` 记 `version: 2`，以后不再写。
 
-| 岗位 | 默认 | 备选 |
+v1.0 的默认担任者，现在是 README 里建议的安排：
+
+| 岗位 | v1.0 默认 / 建议 | 备选 |
 |---|---|---|
 | director、research_manager、portfolio_manager | claude_opus（Claude Opus 5.5；原为 Claude Fable 5.2，用户的订阅用 Fable 要另购用量额度，2026-12-12 改） | claude_api_opus |
 | equity、quant、macro、risk、bull、bear、trader、thesis、commander | claude_opus（Claude Opus 5.5） | claude_api_opus |
@@ -64,7 +66,7 @@ v1 是一条固定流水线：研究总监 → 取证 → 专家 → 多空 → 
 
 原则：研究和写作由 Claude 担任；复核和挑战由另一家厂商担任，保证独立；Codex 是执行端。**备选只用同一家厂商**，不会在背后把研究员换成别家模型。
 
-有效担任者 = 项目覆盖（project.holders）> 组织设置（`data/org.json`）> config `[org]` 默认。
+有效担任者 = 项目覆盖（project.holders）> 组织设置（`data/org.json`）> config `[org]` 预设（默认为空）。都没有时岗位空着。
 
 **不可用时**：运行开始前做一次预检，检查本次流程要用的岗位。只要有一个岗位的担任者和备选全都不可用，运行就进入 `blocked` 状态。`run.blocked` 列出每个这样的岗位和原因，同时发一条事件，总助理的“需要你”里也会出现。用户登录、在组织页换人或设置项目覆盖之后，调 `/resume` 继续；已完成的任务不会重跑。运行中途遇到同样情况也一样：停下，状态 `blocked`，不占用线程。
 
@@ -432,7 +434,7 @@ kind 的取值：
 `GET /api/runs/{id}` 在 v1 的基础上增加：
 
 - `project`、`sample`
-- `holders`：`{role: {provider, label, vendor, available, status, source: "project" | "org" | "default"}}`，读取时计算，不存盘
+- `holders`：`{role: {provider, label, vendor, available, status, source: "project" | "org" | "default" | "none"}}`，读取时计算，不存盘。`"none"` 表示岗位还没有安排模型（provider 为空字符串）
 - `blocked`：`{roles: [{role, provider, reason}], t}`，或 null
 - `ledger`：`{"tasks": 31, "working": 1, "proposed": 0, "findings": {"open_blocking": 0, "open_advisory": 2, "total": 9}}`
 

@@ -373,3 +373,33 @@ Gemini CLI 从 2026-06-18 起不再服务 Google AI Pro / Ultra 账户的登录�
 - “测试”移到卡片标题行的右边（`agentTest()`，只在研究台已登录或还在用旧令牌时出现；用旧令牌时写在按钮的提示里）。标题行下面照旧显示上次测试的结果，或登录有效但这个模型用不了的原因（`agentRow()`）。
 - API 来源的标签从“API”改成“API · 按调用计费”。“联网”标签不变。没有登录栏的 CLI 来源（现在没有）仍标“智能体 CLI”。
 - 样式：`.prov .pv .l .grow` 撑开标题行，`.prov .pv .l .btn` 不跟着标题加粗。
+
+## 从 GitHub 下载就能用（2026-12-13）
+
+目标：别人下载 zip 或 clone 之后，双击 `install.bat`、`start.bat` 就能用，不需要这台电脑上的其他文件夹，也不需要手动复制令牌。
+
+- **依赖放进仓库**：
+  - `skill/`：trading-agents skill 的副本（SKILL.md、references、scripts）。路径改成相对研究台目录：`ta_common.REPO` 默认 `vendor/tradingagents-0.7.1`，`TRADINGAGENTS_REPO` 可以指向别的副本；`ta_compute.mjs` 默认用 `vendor/tradingagents-1.0.2/compute.mjs`，设了 `TA_V1` 时用那个目录的 `dist/compute`。
+  - `vendor/tradingagents-0.7.1/`：TradingAgents v0.7.1（c4544913）的 `tradingagents/__init__.py`、`default_config.py` 和 `dataflows/`，逐字节相同，不含 langchain 部分。
+  - `vendor/tradingagents-1.0.2/compute.mjs`：v1.0.2（647ae8b7）`dist/compute` 里九个模块用 bun 打成的一个 ESM 文件（65 KB），只依赖 `node:timers/promises`；zod 没有被用到，打包时去掉了。十个计算命令的输出和原版逐字相同（`scratchpad/compare_compute.py` 对比过）。
+  - 两份都是 Apache-2.0，`LICENSE` 原样放在各自文件夹，`vendor/README.md` 写明版本、提交号和重新打包的方法。
+  - `requirements.txt` 加上数据和计算脚本要的包（yfinance、pandas、stockstats 等，版本和原来 TradingAgents 环境一致）。
+- **路径**（`config.py`）：`[paths]` 默认都空着。`runs_dir` 默认 `runs`，`skill_dir` 默认 `skill`，相对路径都从研究台目录算；`ta_python` 默认就是研究台自己的 Python（`sys.executable`）；`edge` 默认由 `find_browser()` 找：Edge，再 Chrome（三个 Program Files / LocalAppData 位置），再 PATH。找不到浏览器时，生成 PDF 报错说明原因。沙盒的读取范围加上 `vendor/`。
+- **岗位一开始都空着**（`org.py`）：
+  - `config.example.toml` 的 `[org]`、`[org.backups]` 清空。`assignment()` 没有担任者时返回 `("", [], "none")`；`position()` 的 `holder` 为空，状态 `NOT_SET`（“还没有安排模型”），`runner` 为 None；`preflight()` 把它列为 `{"role", "provider": "", "reason": NOT_SET}`；`model_jobs.ask()` 和 `pipeline` 的调用遇到空担任者直接记这个原因。
+  - `update(role, "")` 调 `_clear()`：去掉保存的 holder 和 backups（effort 留着），回到 `config.toml` 的预设（如果有）。未知岗位报错。
+  - `adopt_legacy_defaults()`：服务启动（以及 `run`、`resume` 命令）时调用一次。`org.json` 已有 `version: 2` 就什么都不做；有 `org.json` 或 `runs/*/run.json`（v1.0 留下的研究台）时，把 v1.0 的默认担任者写给用户没设过、`config.toml` 也没预设的岗位，没写过 backups 的岗位写上 v1.0 的备份；然后记 `version: 2`。新的研究台只记版本号，岗位保持空着。
+  - 界面：组织页每个岗位的下拉框第一项是“未安排”；有空岗位时顶部有一条“把空着的岗位都设为 [模型]”；复核员没安排时，独立复核的提示换成“复核员还没有安排模型”。房间的团队面板、被卡住的提示、总助理的状态行都会写“未安排”或“还没有安排模型”。
+- **一次性连接链接**（`connect.py`）：
+  - `new_code()`：`secrets.token_urlsafe(24)`，只存在服务的内存里，10 分钟有效；`redeem()` 用一次就删。累计 20 次错误的码会清掉所有还没用的码（防猜）。
+  - `POST /api/connect {code}`：不要令牌，换回 `{"token"}`；失效时 403，提示重新运行 start.bat 或粘贴令牌。`POST /api/connect/link`（要令牌）：给正在运行的研究台再要一个链接。
+  - 页面（`app.js`）：地址里有 `#connect=<码>` 时先把它从地址栏去掉（`history.replaceState`），再换令牌、存进 `localStorage`；失败时打开令牌对话框，带上服务给的原因。对话框的说明也提到了 start.bat。
+- **启动命令**（`launch.py`，`python -m desk start | open | link | deps`；`tools` 按研究台自己的查找方式报告 Node.js 和三家 CLI 在哪，给 install.ps1 用）：
+  - `start`：127.0.0.1 上的端口已经是研究台（`/api/health` 答 `ok: true`）就只打开一个已连上的页面；端口被别的程序占着就报错退出；否则先检查依赖，再起服务，等 `/api/health` 通了再打开浏览器。本机请求不走系统代理。
+  - `open`、`link`：用 `data/api_token.txt` 向正在运行的研究台要一个新链接，打开或打印出来。
+  - `deps`：`requirements.txt` 的 sha256 和 `.venv/research-desk-requirements.sha256` 不同时运行 `pip install -r requirements.txt`，成功后写入新的值；不是虚拟环境的 Python 一律不装。`start` 每次先检查一遍，所以更新后不用手动装包。
+  - `serve.py` 和 `serve` 命令照旧只起服务。
+- **安装脚本**：用户决定脚本不用中文名和中文提示：`install.bat`、`start.bat`、`scripts/install.ps1` 和 `launch.py` 打印的提示都是英文、纯 ASCII（解压工具、cmd 的代码页和 Windows PowerShell 5.1 都不会弄坏它们），`.gitattributes` 固定 CRLF。`scripts/install.ps1`：找 Python 3.11 以上（py 启动器的 3.11–3.14、PATH 里的 python 但跳过 WindowsApps 的商店占位程序、LocalAppData 和 Program Files 下的 Python3*），没有就问要不要用 winget 装；建 `.venv`，用 `python -m desk deps` 装包；检查 Node.js（没有也可以用 winget 装）和三家 CLI，给出安装命令。`.venv` 已经存在但版本太旧时，请用户删掉重来，不替用户删。
+- **开始使用页**（`onboarding.py`，`GET /api/setup`、`POST /api/setup/check`）：Python、Node.js、浏览器、三家 CLI 是否安装和登录、岗位安排了几个（还空着的、安排了但不可用的），`ready` 表示都齐了。检查按钮用 `ta_value.py risk SPY --days 90` 取数并在 Node 上算一次，几秒钟，不调用模型。侧栏有“开始使用”，没准备好时带一个圆点；总览顶部有提示；一个岗位都没安排的研究台打开时直接进这一页。
+- **其他**：`.claude/launch.json`（写着这台电脑的路径）不再进仓库，`.gitignore` 忽略整个 `.claude/`。版本号 2.0.0。研究台按 MIT 许可发布（`LICENSE`）；`vendor/` 保留 Apache-2.0，`skill/references/` 改写自 TradingAgents 的提示词和 specs，README 的“第三方代码”一节写明了。
+- **测试**：`test_backend.py` 的测试配置预设了 v1.0 的担任者（这些测试本来就按它们写）；新增 5 项：新研究台岗位空着、v1.0 研究台保留原来的安排（含 config 预设优先）、只有运行记录没有 org.json 的研究台、一次性连接、开始使用页。新增 `test_install.py` 10 项：路径默认值和相对路径、浏览器查找、没有浏览器时的报错、仓库里的 skill 和 vendor、脚本找到内置的数据层、内置计算代码能在 Node 上运行、启动命令认得出正在运行的研究台和占用端口的别的程序。

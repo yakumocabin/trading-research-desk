@@ -27,8 +27,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import (__version__, agents, commander, config, dashboard, inbox, jobs, keystore, ledger, org, performance,
-               prices, procs, projects, quota, repository, room, today)
+from . import (__version__, agents, commander, config, connect, dashboard, inbox, jobs, keystore, ledger, onboarding,
+               org, performance, prices, procs, projects, quota, repository, room, today)
 from .config import api_token, settings
 from .pipeline import reverify, run_pipeline, stop_run
 from .privacy import diagnostic, redact
@@ -44,6 +44,7 @@ mimetypes.add_type("text/css", ".css")
 UI = Path(__file__).resolve().parent / "ui"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    org.adopt_legacy_defaults()  # a desk set up before positions started empty keeps the holders it ran with
     recover()
     yield
 
@@ -236,10 +237,41 @@ def health():
     return {"ok": True, "version": __version__}
 
 
+class ConnectCode(BaseModel):
+    code: str = Field(max_length=200)
+
+
+@app.post("/api/connect")
+def connect_browser(body: ConnectCode):
+    """Trade the one-time code of a start.bat link for the API token (desk/connect.py). Needs no token."""
+    if not connect.redeem(body.code):
+        raise HTTPException(403, "这个连接链接已经失效：它只能用一次，10 分钟内有效。再运行一次 start.bat 会打开新的链接，"
+                                 "也可以粘贴访问令牌。")
+    return {"token": api_token()}
+
+
+@app.post("/api/connect/link", dependencies=[Depends(auth)])
+def connect_link():
+    """A new one-time link to this desk, for another browser (python -m desk open)."""
+    return {"url": connect.link(int(settings()["server"]["port"]), connect.new_code())}
+
+
+@app.get("/api/setup", dependencies=[Depends(auth)])
+def setup_state():
+    """What a new desk still needs: programs, logins, positions (the 开始使用 page, desk/onboarding.py)."""
+    return onboarding.state()
+
+
+@app.post("/api/setup/check", dependencies=[Depends(auth)])
+def setup_check():
+    """Fetch a little market data and compute with it, as the data stage does. A few seconds; no model call."""
+    return onboarding.check()
+
+
 @app.get("/api/providers", dependencies=[Depends(auth)])
 def providers(refresh: bool = False):
     out = refresh_all() if refresh else [p.describe() for p in registry().values()]
-    effective = {r: list(org.assignment(r)[:1]) + org.assignment(r)[1] for r in ROLES}
+    effective = {r: [h for h in org.assignment(r)[:1] if h] + org.assignment(r)[1] for r in ROLES}
     effective["default"] = effective["equity"]
     return {"providers": out, "roles": effective,
             "team": {k: {"name": v[0], "en": v[1], "stage": v[2], "lane": v[3], "chain": v[4], "group": v[5]} for k, v in ROLES.items()},

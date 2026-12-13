@@ -21,7 +21,7 @@ from pathlib import Path
 from markdown_it import MarkdownIt
 from pypdf import PdfReader, PdfWriter
 
-from ..config import path
+from ..config import settings
 from ..roles import RATINGS, ROLES
 from . import charts as C
 
@@ -494,7 +494,10 @@ class Report:
 
 # ------------------------------------------------------------------------------------------------
 def print_pdf(html_path: Path, pdf_path: Path):
-    edge = str(path("edge"))
+    edge = settings()["paths"]["edge"]  # Edge or Chrome (config.find_browser)
+    if not edge or not Path(edge).is_file():
+        raise RuntimeError("没有找到 Microsoft Edge 或 Google Chrome，无法生成 PDF。装上其中一个，或在 config.toml 的 "
+                           "[paths] edge 里写上浏览器的路径。")
     profile = Path(tempfile.gettempdir()) / "research_desk_edge_profile"
     cmd = [edge, "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={profile}",
            "--no-pdf-header-footer", "--generate-pdf-document-outline", f"--print-to-pdf={pdf_path}", html_path.as_uri()]

@@ -4,8 +4,8 @@ Every desk call to Codex ignores the user's own Codex config and saved command r
 sandbox mode belong to their interactive use, and an MCP tool or an approved command prefix runs outside any sandbox.
 Commands the model writes then run in a named permission profile:
 
-- reader: pipeline, chat and review calls. Reads system tools, the TradingAgents Python and the skill; writes nothing;
-  no network.
+- reader: pipeline, chat and review calls. Reads system tools, the Python that runs the data scripts (the desk's own
+  by default), the skill and the bundled TradingAgents code (vendor/); writes nothing; no network.
 - engineer: an approved compute task. Reads the same plus the run's ground data; writes only its task folder. With
   network on, traffic goes only through Codex's proxy, which lets through the data-source domains on an allowlist.
   A Codex engineer runs its own commands in it (`codex exec`); for any other model holding the post, the desk runs the
@@ -145,7 +145,8 @@ def profile(kind: str, cfg: dict, workdir: Path, reads=()) -> tuple[str, dict, b
     network = write and bool(cfg.get("network"))
     rules = {":minimal": "read"}
     extra = [Path(p) for p in cfg.get("read_paths", [])]
-    for root in [*python_roots(path("ta_python")), path("skill_dir"), *extra, *map(Path, reads), Path(workdir)]:
+    for root in [*python_roots(path("ta_python")), path("skill_dir"), config.VENDOR, *extra, *map(Path, reads),
+                 Path(workdir)]:
         if root.exists():
             rules[_s(root)] = "read"
     if write:

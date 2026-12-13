@@ -90,6 +90,7 @@ function renderHead() {
   let st;
   if (C.live === false) st = `<div class="st" style="color:var(--muted)"><span class="dot"></span>总助理接口不可用</div>`;
   else if (!h) st = `<div class="st"><span class="dot"></span>连接中…</div>`;
+  else if (h.holder === "") st = `<div class="st" style="color:var(--amber)"><span class="dot"></span>还没有安排模型 · <a href="#/org" style="color:var(--blue)">到组织页给总助理选一个</a></div>`;
   else if (h.available === false) st = `<div class="st" style="color:var(--red)" title="${esc(h.status || "")}"><span class="dot bad"></span>不可用 · <span class="m">${esc(holderLabel(h))}</span> · <a href="#/org" style="color:var(--blue)">在组织页换人</a></div>`;
   else st = `<div class="st"><span class="dot ok ${thinking ? "pulse" : ""}"></span>${thinking ? "在想" : "在听"} · <span class="m">${esc(holderLabel(h))}</span></div>`;
   el.innerHTML = `${orb("sun", 58, thinking ? "thinking" : "")}

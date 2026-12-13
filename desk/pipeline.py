@@ -56,7 +56,7 @@ def block_run(run: Run, positions: list[dict]) -> None:
         blocked = {"roles": positions, "t": now()}
         run.set(status="blocked", blocked=blocked)
         ledger.close_active(run, "failed", pipeline_only=True)
-        run.event("system", "blocked", "岗位不可用，请调整担任者或登录后继续", blocked=blocked)
+        run.event("system", "blocked", "有岗位没有可用的模型：在组织页安排或更换后继续", blocked=blocked)
 
 
 def next_round(run: Run) -> int:
@@ -155,11 +155,11 @@ class Pipeline:
         bad_output = False
         for name in [holder, *backups]:
             self.check_cancel()
-            p = registry().get(name)
+            p = registry().get(name) if name else None
             with procs.owned(self.owner):
-                ok, why = p.available() if p else (False, "未配置此来源")
+                ok, why = p.available() if p else (False, "未配置此来源" if name else org.NOT_SET)
             if not ok:
-                reasons.append(f"{name}：{why}")
+                reasons.append(f"{name}：{why}" if name else why)
                 continue
             started = now()
             with self.run.lock:

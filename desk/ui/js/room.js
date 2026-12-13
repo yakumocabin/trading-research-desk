@@ -204,7 +204,7 @@ function renderBanners() {
   const out = [];
   if (st.status === "blocked") {
     const roles = (st.blocked && st.blocked.roles) || [];
-    out.push(`<div class="banner amber">${I.alert}<div><b>有岗位的担任者不可用，研究停在这里。</b><br>${roles.map((r) => `${esc(pos(r.role).name)}（${esc(r.provider || "")}：${esc(String(r.reason || "").slice(0, 90))}）`).join("；") || "见组织页"}<br>登录对应模型，或在组织页给这些岗位换人，然后点继续。</div>
+    out.push(`<div class="banner amber">${I.alert}<div><b>有岗位没有可用的模型，研究停在这里。</b><br>${roles.map((r) => `${esc(pos(r.role).name)}（${r.provider ? `${esc(r.provider)}：${esc(String(r.reason || "").slice(0, 90))}` : "还没有安排模型"}）`).join("；") || "见组织页"}<br>在组织页给这些岗位安排或更换模型（或者登录对应的模型），然后点继续。</div>
       <div class="acts"><a class="btn sm" href="#/org">打开组织</a><button class="btn sm dark" data-act="run-resume">继续</button></div></div>`);
   } else if (st.status === "paused") {
     out.push(`<div class="banner gold">${I.flag}<div><b>${esc(stageLabel(st.waiting_after))} 已完成，等你批准。</b> 可以先在右侧规格卡里改同业、无风险利率或问题。</div>
@@ -372,7 +372,7 @@ function renderEvent(ev) {
     case "blocked": {
       const roles = (ev.blocked && ev.blocked.roles) || [];
       return `<div class="syscard amber"><div class="row">${I.alert}<b>${esc(ev.text || "岗位不可用，研究暂停")}</b></div>
-        ${roles.length ? `<div class="row muted">${roles.map((r) => `${esc(pos(r.role).name)}：${esc(r.provider || "")}`).join("　")}</div>` : ""}</div>`;
+        ${roles.length ? `<div class="row muted">${roles.map((r) => `${esc(pos(r.role).name)}：${esc(r.provider || "未安排")}`).join("　")}</div>` : ""}</div>`;
     }
     case "task": {
       const ids = ev.tasks || (ev.task ? [ev.task] : []);
@@ -679,8 +679,9 @@ function teamAcc() {
     const used = Object.values(roster).find((r) => r.role === id);
     const label = h ? h.label : used ? used.model : "—";
     const vendor = h ? h.vendor : used ? vendorOf(used.model) : "other";
-    const bad = h && h.available === false;
-    return `<div class="p">${orb(vendor, 20, bad ? "off" : "")}<span>${esc(pos(id).name)}</span><span class="l ${bad ? "bad" : ""}">${esc(label)}${bad ? " · 不可用" : ""}</span></div>`;
+    const unset = h && !h.provider;  // no model chosen for the position yet
+    const bad = h && !unset && h.available === false;
+    return `<div class="p">${orb(vendor, 20, bad || unset ? "off" : "")}<span>${esc(pos(id).name)}</span><span class="l ${bad || unset ? "bad" : ""}">${esc(unset ? "未安排" : label)}${bad ? " · 不可用" : ""}</span></div>`;
   }).join("")).join("") || `<div class="hint">组织信息还没加载。</div>`;
   return acc("team", "团队结构", Object.keys(holders).length ? `${Object.keys(holders).length} 个岗位` : "", `<div class="team">${body}</div><div style="margin-top:10px"><a class="btn xs" href="#/org">在组织页换人</a></div>`);
 }

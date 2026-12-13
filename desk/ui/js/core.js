@@ -73,16 +73,16 @@ export async function streamEvents(path, onEvent, signal) {
   }
 }
 
-export function askToken() {
+export function askToken(why = "") {
   const d = $("#dlg");
   if (d.open && d.dataset.kind === "token") return;
   dialog(`
     <h2>连接 Research Desk</h2>
-    <div class="sub">粘贴研究台自己的访问令牌（rd_ 开头）。它在研究台目录的 <span class="mono">data\\api_token.txt</span> 里，只保存在这个浏览器。<br>DeepSeek 等模型的 API 密钥不填在这里：连上以后到左侧「模型来源」页填。</div>
+    <div class="sub">用 <span class="mono">start.bat</span> 启动研究台时，浏览器会自动连上，不用填这里。<br>也可以粘贴研究台自己的访问令牌（rd_ 开头）：它在研究台目录的 <span class="mono">data\\api_token.txt</span> 里，只保存在这个浏览器。<br>DeepSeek 等模型的 API 密钥不填在这里：连上以后到左侧「模型来源」页填。</div>
     <form class="form" id="tokForm" autocomplete="off">
       <label class="full">访问令牌<input id="tokIn" type="password" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="rd_…"></label>
     </form>
-    <div class="err" id="tokErr" hidden></div>
+    <div class="err" id="tokErr" ${why ? "" : "hidden"}>${esc(why)}</div>
     <div class="acts"><button class="btn dark" data-act="token-save">连接</button></div>`, { kind: "token" });
   // Enter used to submit the form as method="dialog", which closed the dialog without saving anything.
   $("#tokForm").addEventListener("submit", (e) => { e.preventDefault(); $("[data-act=token-save]")?.click(); });
