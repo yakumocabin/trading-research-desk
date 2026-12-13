@@ -1,4 +1,4 @@
-# Research Desk 投研工作台
+# Trading Research Desk 投研工作台
 
 一个由多家模型组成的研究部。每个覆盖项目对应一只股票，每次研究都是一个版本。研究走 Frame → Ground → Ideas → Plan → Build → Verify
 六个阶段，产出研究报告：结论先行，含八步决策链、估值区间图、多空与风控辩论记录，每个数字都带来源或“计算/推断”标记。
