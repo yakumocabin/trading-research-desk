@@ -84,12 +84,50 @@ def fmt(x, digits=2):
 # ---- Yahoo ----------------------------------------------------------------------------
 
 _INFO: dict[str, dict] = {}
+_FX: dict[str, float | None] = {}
+
+# When a company reports in one currency and trades in another (HK-listed Chinese companies, ADRs), Yahoo's
+# enterpriseValue, enterpriseToRevenue, enterpriseToEbitda and priceToSalesTrailing12Months mix the two: market cap
+# in the trading currency plus debt less cash, or over revenue or EBITDA, in the reporting currency. Checked
+# 2026-12-13: Yahoo gave PDD an enterprise value of -322bn (USD market cap less CNY cash) where it is about +63bn USD,
+# and HSBC an EV/Revenue of 26.3 instead of 3.4. Price, market cap, per-share values (EPS, book value) and the P/E and
+# P/B ratios are in the trading currency; statement totals (revenue, EBITDA, cash flows, debt, cash) and the analysts'
+# EPS and revenue estimates are in the reporting currency.
+MIXED = ("enterpriseValue", "enterpriseToRevenue", "enterpriseToEbitda", "priceToSalesTrailing12Months")
+
+
+def one_currency(i: dict) -> dict:
+    """Yahoo's profile with the mixed-currency fields recomputed in the trading currency (or left out without a rate)."""
+    cur, fin = i.get("currency"), i.get("financialCurrency")
+    if not cur or not fin or cur.upper() == fin.upper():
+        return i
+    i = dict(i)
+    r = fx_rate(fin, cur)
+    if r is None:
+        for k in MIXED:
+            i.pop(k, None)
+        i["_currency_note"] = (f"no {fin}->{cur} exchange rate: enterprise value, EV/Revenue, EV/EBITDA and price to "
+                               f"sales are left out, since Yahoo's own mix {cur} market values with {fin} statement totals")
+        return i
+    mc, rev, ebitda = num(i.get("marketCap")), num(i.get("totalRevenue")), num(i.get("ebitda"))
+    debt, cash = num(i.get("totalDebt")), num(i.get("totalCash"))
+    ev = mc + ((debt or 0.0) - (cash or 0.0)) * r if mc and (debt is not None or cash is not None) else None
+    i.update({
+        "enterpriseValue": ev,
+        "enterpriseToRevenue": ev / (rev * r) if ev is not None and rev else None,
+        "enterpriseToEbitda": ev / (ebitda * r) if ev is not None and ebitda and ebitda > 0 else None,
+        "priceToSalesTrailing12Months": mc / (rev * r) if mc and rev else None,
+        "_fx": r,
+        "_currency_note": (f"enterprise value, EV/Revenue, EV/EBITDA and price to sales recomputed in {cur} at "
+                           f"{r:.4f} {cur}/{fin}: Yahoo's own mix {cur} market values with {fin} statement totals"),
+    })
+    return i
 
 
 def info(symbol: str) -> dict:
     if symbol not in _INFO:
         try:
-            _INFO[symbol] = yf.Ticker(symbol).info or {}
+            _INFO[symbol] = one_currency(yf.Ticker(symbol).info or {})
         except Exception as e:  # Yahoo throttles or the symbol is unknown
             _INFO[symbol] = {"_error": f"{type(e).__name__}: {e}"}
     return _INFO[symbol]
@@ -100,11 +138,13 @@ def fx_rate(src: str | None, dst: str | None) -> float | None:
     if not src or not dst or src.upper() == dst.upper():
         return 1.0
     pair = f"{src.upper()}{dst.upper()}=X"
-    try:
-        h = yf.Ticker(pair).history(period="5d", auto_adjust=False)
-        return num(h["Close"].dropna().iloc[-1]) if not h.empty else None
-    except Exception:
-        return None
+    if pair not in _FX:
+        try:
+            h = yf.Ticker(pair).history(period="5d", auto_adjust=False)
+            _FX[pair] = num(h["Close"].dropna().iloc[-1]) if not h.empty else None
+        except Exception:
+            _FX[pair] = None
+    return _FX[pair]
 
 
 def price_series(symbol: str, days: int = 365, end: str | None = None, label: str | None = None) -> dict:

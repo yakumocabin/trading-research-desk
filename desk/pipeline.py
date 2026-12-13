@@ -336,7 +336,8 @@ class Pipeline:
             try:
                 w = self.call("web_researcher", "web_researcher",
                               "逐条检索下面的问题，只返回能用链接和日期证实的事实：\n" + json.dumps(queries, ensure_ascii=False, indent=1),
-                              f"今天是 {spec['date']}。标的 {spec.get('name')} {spec['symbol']}（{spec.get('market_zh')}）。")
+                              f"今天是 {spec['date']}。标的 {spec.get('name')} {spec['symbol']}（{spec.get('market_zh')}，"
+                              f"交易币种 {spec.get('currency')}）。")
                 for f in w.get("facts", []):
                     f = {k: _strip_ext_marks(v) for k, v in f.items()}
                     text = (f"问题：{f.get('question')}\n答案：{f.get('answer')}\n数值：{f.get('value')} {f.get('unit', '')}\n"

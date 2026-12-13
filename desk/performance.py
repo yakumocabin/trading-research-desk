@@ -50,6 +50,7 @@ def track(run: Run, state: dict, quotes: dict) -> dict:
     excess = ret - bench_ret if ret is not None and bench_ret is not None else None
     fair = result.get("fair_value") or {}
     return dict(run=run.id, project=state["project"], name=spec.get("name") or sym, date=day, rating=result.get("rating"),
+                rating_en=result.get("rating_en"),
                 price=price, fair_low=fair.get("low"), fair_high=fair.get("high"), now=last, now_date=end,
                 ret=ret, bench_ret=bench_ret, excess=excess, days=days, verdict=verdict(result.get("rating"), days, excess))
 

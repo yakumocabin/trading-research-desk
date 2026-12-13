@@ -1,4 +1,6 @@
 // core.js — shared state, API client, formatting, markdown with evidence marks, icons, orbs, dialogs, actions.
+import { t, tv, LANG } from "./i18n.js";
+export { t, tv, LANG, LANGS, setLang, moneyUnit, currencyOf, SEP, COLON } from "./i18n.js";
 
 export const S = {
   token: localStorage.getItem("rd_token") || "",
@@ -22,13 +24,13 @@ export class ApiError extends Error {
 }
 
 export async function api(path, opts = {}) {
-  const o = { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + S.token } };
+  const o = { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + S.token, "X-Desk-Lang": LANG } };
   if (o.body !== undefined && typeof o.body !== "string") {
     o.body = JSON.stringify(o.body);
     o.headers["Content-Type"] = "application/json";
   }
   const r = await fetch(path, o);
-  if (r.status === 401) { askToken(); throw new ApiError(401, "需要 API 令牌"); }
+  if (r.status === 401) { askToken(); throw new ApiError(401, t("需要 API 令牌")); }
   if (!r.ok) {
     let d = "";
     try { const j = await r.json(); d = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* not json */ }
@@ -52,7 +54,7 @@ export async function tryApi(path, opts) {
 
 /** Read a server-sent-events endpoint with the bearer token (EventSource cannot send headers). */
 export async function streamEvents(path, onEvent, signal) {
-  const r = await fetch(path, { headers: { Authorization: "Bearer " + S.token }, signal });
+  const r = await fetch(path, { headers: { Authorization: "Bearer " + S.token, "X-Desk-Lang": LANG }, signal });
   if (!r.ok || !r.body) throw new ApiError(r.status, "stream failed");
   const rd = r.body.getReader();
   const dec = new TextDecoder();
@@ -77,13 +79,13 @@ export function askToken(why = "") {
   const d = $("#dlg");
   if (d.open && d.dataset.kind === "token") return;
   dialog(`
-    <h2>连接 Research Desk</h2>
-    <div class="sub">用 <span class="mono">start.bat</span> 启动研究台时，浏览器会自动连上，不用填这里。<br>也可以粘贴研究台自己的访问令牌（rd_ 开头）：它在研究台目录的 <span class="mono">data\\api_token.txt</span> 里，只保存在这个浏览器。<br>DeepSeek 等模型的 API 密钥不填在这里：连上以后到左侧「模型来源」页填。</div>
+    <h2>${t("连接 Research Desk")}</h2>
+    <div class="sub">${t("用 {bat} 启动研究台时，浏览器会自动连上，不用填这里。", { bat: '<span class="mono">start.bat</span>' })}<br>${t("也可以粘贴研究台自己的访问令牌（rd_ 开头）：它在研究台目录的 {file} 里，只保存在这个浏览器。", { file: '<span class="mono">data\\api_token.txt</span>' })}<br>${t("DeepSeek 等模型的 API 密钥不填在这里：连上以后到左侧「模型来源」页填。")}</div>
     <form class="form" id="tokForm" autocomplete="off">
-      <label class="full">访问令牌<input id="tokIn" type="password" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="rd_…"></label>
+      <label class="full">${t("访问令牌")}<input id="tokIn" type="password" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="rd_…"></label>
     </form>
     <div class="err" id="tokErr" ${why ? "" : "hidden"}>${esc(why)}</div>
-    <div class="acts"><button class="btn dark" data-act="token-save">连接</button></div>`, { kind: "token" });
+    <div class="acts"><button class="btn dark" data-act="token-save">${t("连接")}</button></div>`, { kind: "token" });
   // Enter used to submit the form as method="dialog", which closed the dialog without saving anything.
   $("#tokForm").addEventListener("submit", (e) => { e.preventDefault(); $("[data-act=token-save]")?.click(); });
   setTimeout(() => $("#tokIn")?.focus(), 30);
@@ -116,6 +118,8 @@ export function ratingCls(r) {
   if (/持有|Hold/i.test(r)) return "r-hold";
   return "";
 }
+// A rating as shown: the model writes it in Chinese (增持) with its English beside it (Overweight).
+export function ratingText(r, en) { return (LANG === "en" && en) || r || ""; }
 export function fairText(fv, unit = "") {
   if (!fv) return "—";
   if (typeof fv === "object") {
@@ -124,15 +128,16 @@ export function fairText(fv, unit = "") {
   }
   return String(fv);
 }
-export const STATUS_ZH = { queued: "排队", running: "进行中", paused: "等你批准", blocked: "被卡住", done: "完成", failed: "失败",
-  stopped: "已停止", cancelled: "已停止", interrupted: "已中断" };
+// The run statuses as shown (the name is older than the English interface).
+export const STATUS_ZH = { queued: t("排队"), running: t("进行中"), paused: t("等你批准"), blocked: t("被卡住"), done: t("完成"),
+  failed: t("失败"), stopped: t("已停止"), cancelled: t("已停止"), interrupted: t("已中断") };
 
 // ---------------------------------------------------------------------------------------- roles, vendors
-export const VEND = { claude: "Claude", gpt: "GPT", gemini: "Gemini", deepseek: "DeepSeek", qwen: "通义千问", kimi: "Kimi", glm: "智谱", other: "其他" };
+export const VEND = { claude: "Claude", gpt: "GPT", gemini: "Gemini", deepseek: "DeepSeek", qwen: t("通义千问"), kimi: "Kimi", glm: t("智谱"), other: t("其他") };
 export const base = (who) => String(who || "").split(/[#~]/)[0];
 export function pos(id) {
   const b = base(id);
-  return (S.meta && S.meta.positions && S.meta.positions[b]) || { name: b === "user" ? "你" : b, en: "", channel: "all", stage: "" };
+  return (S.meta && S.meta.positions && S.meta.positions[b]) || { name: b === "user" ? t("你") : b, en: "", channel: "all", stage: "" };
 }
 export function vendorOf(x) {
   const s = String(x || "").toLowerCase();
@@ -144,7 +149,7 @@ export function vendorOf(x) {
   if (s.includes("deepseek")) return "deepseek";
   if (s.includes("qwen") || s.includes("通义")) return "qwen";
   if (s.includes("kimi") || s.includes("moonshot")) return "kimi";
-  if (s.includes("glm") || s.includes("智谱")) return "glm";
+  if (s.includes("glm") || s.includes("智谱") || s.includes("zhipu")) return "glm";
   return "other";
 }
 export function orb(vendor, size, cls = "") {
@@ -154,8 +159,8 @@ export function orb(vendor, size, cls = "") {
 // ---------------------------------------------------------------------------------------- markdown with evidence marks
 export function marks(h) {
   return h.replace(/\[(S\d+(?:\s*[,，、]\s*S\d+)*|计算|推断)\]/g, (_, t) => {
-    if (t === "计算") return '<sup class="mk calc">计算</sup>';
-    if (t === "推断") return '<sup class="mk inf">推断</sup>';
+    if (t === "计算") return `<sup class="mk calc">${tv("mark", "计算")}</sup>`;
+    if (t === "推断") return `<sup class="mk inf">${tv("mark", "推断")}</sup>`;
     return '<sup class="mk src">' + t.match(/S\d+/g).map((x) => `<span data-src="${x}">${x}</span>`).join(",") + "</sup>";
   });
 }
@@ -235,10 +240,10 @@ export function dialog(html, { wide = false, kind = "" } = {}) {
 }
 export function closeDialog() { const d = $("#dlg"); if (d.open) d.close(); }
 
-export function confirmBox(title, text, ok = "确定", danger = false) {
+export function confirmBox(title, text, ok = t("确定"), danger = false) {
   return new Promise((resolve) => {
     dialog(`<h2>${esc(title)}</h2><div class="sub">${text}</div>
-      <div class="acts"><button class="btn" data-act="cb-no">取消</button><button class="btn ${danger ? "dark" : "dark"}" data-act="cb-yes">${esc(ok)}</button></div>`);
+      <div class="acts"><button class="btn" data-act="cb-no">${t("取消")}</button><button class="btn ${danger ? "dark" : "dark"}" data-act="cb-yes">${esc(ok)}</button></div>`);
     S._confirm = (v) => { closeDialog(); resolve(v); };
     $("#dlg").onclose = () => { if (S._confirm) { S._confirm = null; resolve(false); } };
   });
@@ -294,18 +299,18 @@ ACT["token-save"] = async (el) => {
   const inp = $("#tokIn"), err = $("#tokErr");
   const show = (m) => { err.textContent = m; err.hidden = false; };
   const v = ((inp && inp.value) || "").replace(/[​-‍⁠﻿]/g, "").trim();
-  if (!v) return show("请先粘贴访问令牌。");
+  if (!v) return show(t("请先粘贴访问令牌。"));
   if (/^sk-/i.test(v)) {
     inp.value = "";
-    return show("这是模型的 API 密钥（sk- 开头），不是研究台的访问令牌。访问令牌在 data\\api_token.txt 里；模型密钥连上以后到左侧「模型来源」页填。");
+    return show(t("这是模型的 API 密钥（sk- 开头），不是研究台的访问令牌。访问令牌在 data\\api_token.txt 里；模型密钥连上以后到左侧「模型来源」页填。"));
   }
-  if (/[^\x21-\x7e]/.test(v)) return show("令牌里有空格或中文字符，请重新复制。");
+  if (/[^\x21-\x7e]/.test(v)) return show(t("令牌里有空格或中文字符，请重新复制。"));
   el.disabled = true;
   let r = null;
-  try { r = await fetch("/api/meta", { headers: { Authorization: "Bearer " + v } }); } catch { /* server not running */ }
+  try { r = await fetch("/api/meta", { headers: { Authorization: "Bearer " + v, "X-Desk-Lang": LANG } }); } catch { /* server not running */ }
   el.disabled = false;
-  if (!r) return show("连不上研究台服务，请确认它在运行。");
-  if (r.status === 401) return show("令牌不对。请打开 data\\api_token.txt，复制整行后再粘贴。");
+  if (!r) return show(t("连不上研究台服务，请确认它在运行。"));
+  if (r.status === 401) return show(t("令牌不对。请打开 data\\api_token.txt，复制整行后再粘贴。"));
   S.token = v;
   localStorage.setItem("rd_token", v);
   closeDialog();

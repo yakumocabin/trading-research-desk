@@ -21,14 +21,15 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (__version__, agents, commander, config, connect, dashboard, inbox, jobs, keystore, ledger, onboarding,
-               org, performance, prices, procs, projects, quota, repository, room, today)
+from . import (__version__, agents, commander, config, connect, dashboard, i18n, inbox, jobs, keystore, ledger,
+               onboarding, org, performance, prices, procs, projects, quota, repository, room, today)
 from .config import api_token, settings
 from .pipeline import reverify, run_pipeline, stop_run
 from .privacy import diagnostic, redact
@@ -49,7 +50,8 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(lifespan=lifespan, title="Research Desk API", version=__version__,
+# Every JSON answer goes out through i18n.DeskJSON: in English when the browser asks for it (X-Desk-Lang).
+app = FastAPI(lifespan=lifespan, title="Research Desk API", version=__version__, default_response_class=i18n.DeskJSON,
               description="交互式投资研究 agent：TradingAgents 角色分工 + Frame→Ground→Ideas→Plan→Build→Verify + 结论与异议台账。"
                           "除 /api/health 外，所有 /api 路由都需要 `Authorization: Bearer <token>`。")
 POOL = ThreadPoolExecutor(max_workers=int(settings()["server"].get("max_parallel_runs", 1)), thread_name_prefix="run")
@@ -63,6 +65,16 @@ async def host_check(request: Request, call_next):
     if host not in ALLOWED_HOSTS:
         return JSONResponse({"detail": f"host '{host}' not allowed"}, status_code=403)
     return await call_next(request)
+
+
+app.add_middleware(i18n.LangMiddleware)  # added last, so outermost: each request's language holds for all of it
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    if isinstance(exc.detail, str) and i18n.lang() == "en":
+        exc = StarletteHTTPException(exc.status_code, i18n.tr(exc.detail), headers=exc.headers)
+    return await http_exception_handler(request, exc)
 
 
 def auth(request: Request):
@@ -327,6 +339,7 @@ def run_events(run_id: str, after: int = 0):
 async def run_stream(run_id: str, request: Request, after: int = 0):
     """Server-sent events: each event as `data: {json}`; a comment line every 15 s keeps the connection open."""
     r = get_run(run_id)
+    language = i18n.lang()  # the stream outlives this call: keep the language it asked for
 
     async def gen():
         last, idle = after, 0.0
@@ -336,7 +349,7 @@ async def run_stream(run_id: str, request: Request, after: int = 0):
             evs = await asyncio.to_thread(r.events, last)
             for ev in evs:
                 last = ev["seq"]
-                yield f"id: {ev['seq']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                yield f"id: {ev['seq']}\ndata: {json.dumps(i18n.translate(ev, language), ensure_ascii=False)}\n\n"
             idle = 0.0 if evs else idle + 0.7
             if idle >= 15:
                 idle = 0.0
@@ -583,7 +596,7 @@ def put_provider_key(pid: str, body: ProviderKey):
 async def validation_error(request: Request, exc: RequestValidationError):
     # FastAPI's default validation details can echo a malformed request body.
     if request.scope.get("endpoint") is put_provider_key:
-        return JSONResponse({"detail": "请提供字符串类型的密钥。"}, status_code=422)
+        return i18n.DeskJSON({"detail": "请提供字符串类型的密钥。"}, status_code=422)
     return await request_validation_exception_handler(request, exc)
 
 
@@ -920,7 +933,8 @@ def report_html(run_id: str):
     return HTMLResponse(_report_file(run_id, "html").read_text(encoding="utf-8"))
 
 
-@app.get("/api/runs/{run_id}/report.json", dependencies=[Depends(auth)])
+# The report itself is the research, in Chinese: a plain JSONResponse, never translated.
+@app.get("/api/runs/{run_id}/report.json", dependencies=[Depends(auth)], response_class=JSONResponse)
 def report_json(run_id: str):
     p = get_run(run_id).dir / "report" / "report.json"
     if not p.exists():

@@ -438,11 +438,13 @@ def start_signin(kind: str, binary: str) -> None:
         cur = _SIGNIN.get(kind)
         if cur and cur["proc"].poll() is None:
             raise AgentError(f"{CLI[kind]} 的登录窗口已经打开。在那个窗口和浏览器里完成登录，或者关掉它再点「登录」。")
-        title = f"研究台 · 登录 {CLI[kind]}"
+        from .i18n import lang  # the language of the page that asked: the window speaks it too
+        title = f"Research Desk · sign in to {CLI[kind]}" if lang() == "en" else f"研究台 · 登录 {CLI[kind]}"
         argv = [sys.executable, "-m", "desk.signin", title, "--", *signin_command(kind, binary)]
         flags = subprocess.CREATE_NEW_CONSOLE
         # The window says where the login goes and whose own CLI it leaves alone.
-        e = env(kind, procs.child_env(RESEARCH_DESK_LOGIN_DIR=str(home(kind)), RESEARCH_DESK_LOGIN_CLI=CLI[kind]))
+        e = env(kind, procs.child_env(RESEARCH_DESK_LOGIN_DIR=str(home(kind)), RESEARCH_DESK_LOGIN_CLI=CLI[kind],
+                                      RESEARCH_DESK_LANG=lang()))
         try:  # outside any job the desk itself runs in, so stopping the desk leaves the window alone
             proc = subprocess.Popen(argv, cwd=str(config.ROOT), env=e,
                                     creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB)

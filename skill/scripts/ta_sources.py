@@ -50,17 +50,27 @@ PROFILE_FIELDS = [
 ]
 _PCT = {"revenueGrowth", "earningsGrowth", "grossMargins", "operatingMargins", "profitMargins",
         "returnOnEquity", "returnOnAssets", "payoutRatio", "heldPercentInsiders", "heldPercentInstitutions"}
+# Amounts in the trading currency and in the reporting currency (see ta_common.one_currency)
+_TRADING = {"currentPrice", "marketCap", "enterpriseValue", "trailingEps", "forwardEps", "fiftyTwoWeekLow",
+            "fiftyTwoWeekHigh", "fiftyDayAverage", "twoHundredDayAverage", "targetMeanPrice", "targetLowPrice",
+            "targetHighPrice"}
+_REPORTING = {"totalDebt", "totalCash", "totalRevenue", "ebitda", "freeCashflow", "operatingCashflow"}
 
 
 def profile(symbol: str) -> str:
     i = info(symbol)
     if not i or i.get("_error") or (i.get("marketCap") is None and i.get("currentPrice") is None):
         return f"DATA_UNAVAILABLE: Yahoo has no profile for {symbol} ({i.get('_error', 'empty')}). Do not fabricate values."
+    cur, fin = i.get("currency"), i.get("financialCurrency") or i.get("currency")
     rows = []
     for key, label in PROFILE_FIELDS:
         v = i.get(key)
         if v is None or v == "":
             continue
+        if key in _TRADING and cur:
+            label = f"{label}, {cur}"
+        elif key in _REPORTING and fin:
+            label = f"{label}, {fin}"
         if key in _PCT and isinstance(v, (int, float)):
             v = f"{v * 100:.2f}%"
         elif isinstance(v, (int, float)) and abs(v) >= 1e6:
@@ -71,11 +81,14 @@ def profile(symbol: str) -> str:
     notes = [
         f"Present-day values from Yahoo Finance as of {date.today().isoformat()} (no point-in-time history).",
     ]
-    if i.get("financialCurrency") and i.get("currency") and i["financialCurrency"] != i["currency"]:
+    if cur and fin and fin != cur:
         notes.append(
-            f"Statements are in {i['financialCurrency']} but the stock trades in {i['currency']}: convert before "
-            "comparing per-share values or cash flows with the price (ta_value.py does this)."
+            f"The stock trades in {cur} and reports in {fin}: price, market cap, enterprise value and per-share values "
+            f"(EPS, book value) are in {cur}; revenue, EBITDA, cash flows, debt and cash are in {fin}. Convert a {fin} "
+            f"amount before comparing it with the price or market cap (ta_value.py does this)."
         )
+    if i.get("_currency_note"):
+        notes.append(i["_currency_note"][0].upper() + i["_currency_note"][1:] + ".")
     summary = (i.get("longBusinessSummary") or "").strip()
     return (
         f"# Profile: {symbol}\n\n| Field | Value |\n|---|---|\n" + "\n".join(rows)
@@ -120,6 +133,10 @@ def estimates(symbol: str) -> str:
         else:
             parts.append(_df_md(v, title))
     parts.append("Note: Yahoo's coverage of A-shares and some HK stocks is thin; a missing table is missing data, not zero.")
+    cur, fin = info(symbol).get("currency"), info(symbol).get("financialCurrency")
+    if cur and fin and cur != fin:
+        parts.append(f"Note: price targets are in {cur}, the trading currency; the EPS and revenue estimates are in "
+                     f"{fin}, the reporting currency (their currency column).")
     return "\n".join(parts)
 
 

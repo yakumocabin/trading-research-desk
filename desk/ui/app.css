@@ -88,6 +88,10 @@ svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-widt
 .side-foot { border-top: 1px solid var(--line); padding: 10px 12px 14px; }
 .me { display: flex; align-items: center; gap: 10px; padding: 4px 6px 10px; color: var(--ink-2); font-size: 14.5px; }
 .me .av { width: 26px; height: 26px; border-radius: 50%; background: #E4DFD5; display: grid; place-items: center; font-size: 12.5px; color: var(--ink-2); }
+.langsw { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; flex: none; }
+.langsw button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; padding: 2px 8px; cursor: pointer; }
+.langsw button.on { background: var(--ink); color: #fff; }
+.langsw button:not(.on):hover { color: var(--ink); }
 .cmdr-dock { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border-radius: 14px; text-align: left; }
 .cmdr-dock:hover { background: var(--hover); }
 .cmdr-dock .t { font-size: 16px; display: flex; align-items: center; gap: 8px; }

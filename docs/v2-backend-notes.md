@@ -403,3 +403,37 @@ Gemini CLI 从 2026-06-18 起不再服务 Google AI Pro / Ultra 账户的登录�
 - **开始使用页**（`onboarding.py`，`GET /api/setup`、`POST /api/setup/check`）：Python、Node.js、浏览器、三家 CLI 是否安装和登录、岗位安排了几个（还空着的、安排了但不可用的），`ready` 表示都齐了。检查按钮用 `ta_value.py risk SPY --days 90` 取数并在 Node 上算一次，几秒钟，不调用模型。侧栏有“开始使用”，没准备好时带一个圆点；总览顶部有提示；一个岗位都没安排的研究台打开时直接进这一页。
 - **其他**：`.claude/launch.json`（写着这台电脑的路径）不再进仓库，`.gitignore` 忽略整个 `.claude/`。版本号 2.0.0。研究台按 MIT 许可发布（`LICENSE`）；`vendor/` 保留 Apache-2.0，`skill/references/` 改写自 TradingAgents 的提示词和 specs，README 的“第三方代码”一节写明了。
 - **测试**：`test_backend.py` 的测试配置预设了 v1.0 的担任者（这些测试本来就按它们写）；新增 5 项：新研究台岗位空着、v1.0 研究台保留原来的安排（含 config 预设优先）、只有运行记录没有 org.json 的研究台、一次性连接、开始使用页。新增 `test_install.py` 10 项：路径默认值和相对路径、浏览器查找、没有浏览器时的报错、仓库里的 skill 和 vendor、脚本找到内置的数据层、内置计算代码能在 Node 上运行、启动命令认得出正在运行的研究台和占用端口的别的程序。
+
+## 币种：按交易币种计算和显示（2026-12-13）
+
+- **问题**：项目页和研究室把价值区间的单位写死成“元”，美股、港股也显示“元”。查下去，计算上也有问题：交易币种和财报币种不同的公司（港股里的内地公司、美国上市的中概股），Yahoo 的 `enterpriseValue`、`enterpriseToRevenue`、`enterpriseToEbitda`、`priceToSalesTrailing12Months` 是两种货币混算的。2026-12-13 实测：PDD 的企业价值 Yahoo 给 -3218 亿（美元市值减人民币现金），实际约 +630 亿美元；HSBC 的 EV/营收给 26.3，实际约 3.4。
+- **计算**（`skill/scripts/ta_common.py`）：`info()` 返回 `one_currency(...)`。两种币种不同时，用 `fx_rate()`（Yahoo 汇率对的最新收盘，按货币对缓存在 `_FX`）把 `MIXED` 这四项按交易币种重算；拿不到汇率就去掉这四项，并在 `_currency_note` 里说明。股价、市值、每股数据、市盈率和市净率本来就是交易币种；营收、EBITDA、现金流、债务、现金，以及分析师的每股收益和营收预测，是财报币种。
+- **标注**：`ta_sources.py` 给字段分别标“Trading currency”和“Reporting currency”，有 `_currency_note` 时写进来源，分析师预测旁注明目标价和预测各用什么币种；`ta_value.py comps` 注明重算过；`desk/tools/peer_metrics.py` 的同业表多一列 Currency。
+- **提示词**：`roles.RULES` 第 4 条要求价位、估值和目标价都用交易币种；`roles.header()` 写明交易币种（`CURRENCY_ZH`），网络研究员的上下文里也有。
+- **显示**：页面按代码判断币种（`.SS`、`.SZ`、`.BJ` 是 CNY，`.HK` 是 HKD，其余是 USD），规格卡里有 `currency` 时以它为准。中文界面写元、港元、美元，英文界面写 CNY、HKD、USD。
+- **测试**：`test_currency.py` 5 项：混算的四项按交易币种重算、同一币种的不动、没有汇率时去掉、EBITDA 为负时没有 EV 倍数、来源写明每个金额的币种。没装数据包时跳过。
+
+## 界面语言：中文和英文（2026-12-13）
+
+第一步只做界面。报告、PDF、提示词和模型写的内容仍是中文，留给第二步。
+
+- **页面**（`desk/ui/js/i18n.js`、`en.js`）：
+  - 语言存在 `localStorage.rd_lang`（`zh` 或 `en`），第一次按 `navigator.language`；`setLang()` 存下后刷新页面。
+  - `t(zh, params)` 以中文原句为键，`{name}` 是参数；英文可以是函数（处理复数）。`tv(group, value)` 把存储里的中文代码值（类型、严重程度、裁决等）显示成英文，值本身不变。
+  - 每个请求都带 `X-Desk-Lang`，事件流也带（`streamEvents` 用 fetch，可以加请求头）。
+  - 页面要比对服务器文字的几处，两种语言都认：完成行（`/ (完成|finished)$/`）、“已被你停止”和 “Stopped by you”、无风险利率的提醒、批准和拒绝行、投委会主席的裁决说明。
+- **服务**（`desk/i18n.py`、`desk/i18n_en.py`）：
+  - `LangMiddleware`（纯 ASGI，最外层）按请求头设 `LANG`（ContextVar）。
+  - `app` 的 `default_response_class=i18n.DeskJSON`，渲染前按 `LANG` 翻译。注意：FastAPI 0.167 对带响应模型的路由（包括有返回类型注解的）走 `dump_json` 快路径，不经过默认响应类。`test_i18n` 检查每个路由都用 DeskJSON，且都没有 `response_field`。`report.json` 显式用普通 `JSONResponse`，不翻译。
+  - `HTTPException` 的处理器翻译字符串 `detail`。事件流在建立时记下语言，每条事件翻译后再发。
+  - 登录窗口：`agents.start_signin()` 按请求的语言给窗口标题，并用环境变量 `RESEARCH_DESK_LANG` 告诉 `signin.py`。
+- **翻译规则**（`tr()`）：
+  - 只翻译研究台自己写的句子：`i18n_en.EN` 里的原句，或带 `{参数}` 的句型。参数部分递归翻译（岗位名、阶段名、模型名、列表）。
+  - 只看 `KEYS` 里的字段（text、title、detail、status、name、duty、label 等）和 `effort_names` 里的全部。类型、标签、严重程度、裁决、立场、评级、`source` 这些页面要比对或回传的值不在其中，永远不动。
+  - 只有标点的句型（“a；b”“a、b”“name：why”）要求每一部分都能翻译，否则整句不动，这样模型写的句子不会只翻一半。`CLOSED` 里的参数（role、stage、ruling、verdict 等）也一样，必须是研究台自己的词。
+  - 人和模型说的话不翻：`user_msg` 和 `chat` 事件、`role` 为 `user` 的消息、今天清单的事项，它们的 `text` 原样保留，哪怕正好是“继续”“研究”这样表里有的词。
+  - 超过 600 字的字符串不看（那是模型正文或日志）。翻译完没有汉字时，残留的中文标点换成英文标点。
+- **测试**：`test_i18n.py` 15 项：
+  - 翻译：句子和句型；列表只整体翻译；模型和人写的话不动；代码值不动；默认中文；句型的参数和复数；岗位、单元、频道、阶段、思考强度、厂商名都有英文；执行端的失败原因；英文登录窗口。
+  - 接口（在进程里直接调用）：错误信息按请求的语言；`/api/meta` 的中英文；每个路由都经过 DeskJSON。
+  - 页面：每个 `t("…")` 都有英文；页面代码里没有漏在 `t()` 之外的中文。

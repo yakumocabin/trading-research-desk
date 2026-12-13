@@ -88,7 +88,9 @@ RULES = """全队规则（每个角色都必须遵守）：
    [推断]：分析判断，不是数据。
    年份、日期、章节号不用标。
 3. 只做自己角色的事（见“职责”）。专家只描述和测量，辩论方只提论据，经理才做判断。
-4. 中文写作，句子短，结论先行；用“元”“亿元”“%”“pp”等单位；不写空话套话。
+4. 中文写作，句子短，结论先行；不写空话套话。金额用这只股票的交易币种：A 股写元、亿元，港股写港元、亿港元，美股写美元、
+   亿美元；另有“%”“pp”等单位。公司用另一种货币记账时（比如在香港或美国上市的中国公司用人民币记账），引用财报金额要写明
+   币种，和股价、市值、每股价值比较之前先换算成交易币种，并写出汇率和来源。
 5. 价格用核验快照（verified_snapshot）里的数字。百分比、倍数保持资料里的精度，不要四舍五入成别的值。
 6. claims 是你最重要的 3–8 条结论，会进入“结论与异议”台账，由另一个模型独立复核：
    - numbers 里的 value 要与来源里的写法一致（相同精度），source 写 S 编号；
@@ -249,10 +251,14 @@ def schema(key: str) -> str:
     return SCHEMAS[key].replace("%CLAIMS%", CLAIMS_SCHEMA)
 
 
+CURRENCY_ZH = {"CNY": "人民币元", "HKD": "港元", "USD": "美元"}
+
+
 def header(role: str, spec: dict) -> str:
     zh, en, stage, lane, *_ = ROLES[role]
     return (f"你是投资研究团队里的「{zh}」（{en}）。职责：{lane}。\n"
             f"标的：{spec.get('name') or ''} {spec['symbol']}；分析日期 {spec.get('date')}；期限 {spec.get('horizon', '6–12 个月')}。"
+            + (f"交易币种：{spec['currency']}（{CURRENCY_ZH.get(spec['currency'], spec['currency'])}）。" if spec.get("currency") else "")
             + (f"\n用户持仓：{spec['position']}。" if spec.get("position") else "")
             + (f"\n用户的问题：{spec['question']}" if spec.get("question") else "")
             + (f"\n用户备注：{spec['notes']}" if spec.get("notes") else ""))

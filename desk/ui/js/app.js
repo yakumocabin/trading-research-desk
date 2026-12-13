@@ -1,5 +1,5 @@
 // app.js — boot, hash router, global polling.
-import { S, $, esc, api, askToken, closePop } from "./core.js";
+import { S, $, esc, api, askToken, closePop, t, LANG } from "./core.js";
 import { renderSide, updateSide, pollGlobal, loadQuota } from "./shell.js";
 import { openRun, closeRun } from "./room.js";
 import { home, project, org, sources, performance, repository, start, loadSetup } from "./pages.js";
@@ -35,7 +35,7 @@ async function route() {
     if (r.name !== "run") $("#view").scrollTop = 0;
   } catch (e) {
     if (e.status === 401 || n !== routing) return;
-    $("#view").innerHTML = `<div class="page"><h1>出错了</h1><div class="empty">${esc(e.message || String(e))}</div></div>`;
+    $("#view").innerHTML = `<div class="page"><h1>${t("出错了")}</h1><div class="empty">${esc(e.message || String(e))}</div></div>`;
   }
   if (n === routing) updateSide();
 }
@@ -48,10 +48,10 @@ async function connectFromLink() {
   history.replaceState(null, "", location.pathname + location.search + "#/");
   let r = null;
   try {
-    r = await fetch("/api/connect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: m[1] }) });
-  } catch { return "连不上研究台服务，请确认它在运行。"; }
+    r = await fetch("/api/connect", { method: "POST", headers: { "Content-Type": "application/json", "X-Desk-Lang": LANG }, body: JSON.stringify({ code: m[1] }) });
+  } catch { return t("连不上研究台服务，请确认它在运行。"); }
   if (!r.ok) {
-    try { return (await r.json()).detail || "连接链接已经失效。"; } catch { return "连接链接已经失效。"; }
+    try { return (await r.json()).detail || t("连接链接已经失效。"); } catch { return t("连接链接已经失效。"); }
   }
   const { token } = await r.json();
   S.token = token;

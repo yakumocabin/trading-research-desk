@@ -339,6 +339,10 @@ def comps(symbol: str, peers: list[str]) -> str:
                    f"{'n/a' if rg is None else f'{rg * 100:.1f}%'} | {'n/a' if om is None else f'{om * 100:.1f}%'} |")
     if any(r.endswith("(0)") or "(1)" in r or "(2)" in r for r in out):
         notes.append(f"a median needs at least {LEAST_PEERS} peers with a positive multiple; where fewer have one, none is given")
+    fixed = [n for n in names if profiles[n] and profiles[n].get("_currency_note")]
+    if fixed:
+        notes.append(f"{', '.join(fixed)} report in another currency than they trade in: their EV and sales multiples "
+                     "are recomputed in the trading currency (Yahoo's own mix the two)")
     curs = {profiles[n].get("currency") for n in names if profiles[n]}
     if len(curs) > 1:
         notes.append("peers trade in different currencies: multiples are unit-free, market caps are not comparable as shown")
