@@ -105,7 +105,9 @@ export function renderQuota() {
     const src = `<div class="qs">${esc(v.source || "")}${v.updated ? ` · ${dt(v.updated)} 更新` : ""}</div>`;
     // Claude reports its limits only alongside a reply, and the desk keeps them in memory.
     if (none && v.vendor === "claude") return `<div class="qv">${head}${src}<div class="qs">Claude 回复一次后显示</div></div>`;
-    return `<div class="qv">${head}${src}${quotaRow("5 小时", v.five_hour)}${quotaRow("本周", v.week)}</div>`;
+    // Antigravity reports only the windows the account has (a weekly one, for some plans no five-hour one).
+    const five = v.vendor === "gemini" && !v.five_hour ? "" : quotaRow("5 小时", v.five_hour);
+    return `<div class="qv">${head}${src}${five}${quotaRow("本周", v.week)}</div>`;
   }).join("")}</div>`;
 }
 

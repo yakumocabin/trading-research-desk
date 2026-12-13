@@ -125,6 +125,12 @@ def _resolve(env: str):
     return value, "env" if value else None, None, error
 
 
+def saved(env: str) -> str | None:
+    """Only a value saved in the UI, never one from the environment."""
+    with _LOCK:
+        return _saved(env)[0]
+
+
 def get(env: str) -> str | None:
     with _LOCK:
         return _resolve(env)[0]

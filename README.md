@@ -29,20 +29,31 @@ D:\claudeuse\research-desk\.venv\Scripts\python.exe -m desk token
 
 （在 `D:\claudeuse\research-desk` 目录下运行。）服务只监听 127.0.0.1。API 文档在 <http://127.0.0.1:8765/docs>。
 
-## 让 Claude 上岗
+## 让模型上岗
 
-研究和写作岗位默认由 Claude 担任，复核员和挑战者由 GPT 担任，执行端默认由 Codex 担任。现在本机的 Claude Code 登录已过期，也没有设置 `ANTHROPIC_API_KEY`，所以这些岗位显示“不可用”。在这种状态下，正式研究会停在“岗位不可用”，**不会悄悄换成别家模型**，因为那样会破坏复核的独立性。
+研究和写作岗位默认由 Claude 担任，复核员和挑战者由 GPT 担任，执行端默认由 Codex 担任。研究台要先登录这两家，这些岗位才可用。没接上的岗位显示“不可用”，正式研究会停在“岗位不可用”，**不会悄悄换成别家模型**，因为那样会破坏复核的独立性。
 
-任选一种方式接上 Claude：
+研究台用自己专用的登录，和你自己电脑上的 Claude Code、Codex、Antigravity 分开：
 
-1. **Claude 订阅（推荐）**：在“模型来源”页任选一张 Claude 智能体卡片，点“填写令牌”。对话框里有一条现成的命令，点“复制”，粘贴到 PowerShell 里运行。研究台用的是 Claude 桌面版自带的 `claude.exe`，它不在 PATH 里，所以直接敲 `claude setup-token` 会提示找不到命令，要用对话框里这条带完整路径的命令。命令会打开浏览器，登录 Claude 账户并授权后，终端会显示一串以 `sk-ant-oat` 开头的长期令牌。把它粘贴回对话框，点“保存并测试”。五个 Claude 智能体来源共用这个令牌，不用设置环境变量，也不用重启。测试会让 Claude 回复一个词，用掉极少的订阅额度。
-2. **Anthropic API**：在“模型来源”页给 `Claude Opus 5.5 · API` 填写 Anthropic API 密钥，不用重启（也可以设置环境变量 `ANTHROPIC_API_KEY` 后重启）。它是各 Claude 岗位的同厂商备份。
+1. 打开左侧“模型来源”页。Claude、GPT 和 Gemini 三组最上面各有一条登录栏：“Claude Code 登录”“Codex 登录”和“Antigravity 登录”。
+2. 点“登录”。研究台会打开一个小窗口，运行这个 CLI 自己的登录命令。它会打开浏览器，你在浏览器里登录 Claude、ChatGPT（或 Google）账户并授权。完成后小窗口自己关掉，登录栏变成“已登录 · 套餐 · 邮箱”（Antigravity 不报告套餐，显示“Google 账户”）。
+3. 在下面的卡片上点“测试”，让这个模型回复一个词，确认登录和模型都能用。这会用掉极少的额度。
 
-仍然可以用环境变量 `CLAUDE_CODE_OAUTH_TOKEN` 提供令牌，界面里填的优先。注意：服务由哪个程序启动，就继承哪个程序的环境变量；从 Claude 桌面版里启动时，设好环境变量后要完全退出并重新打开 Claude 桌面版，只重启服务不够。
+登录由 CLI 自己保存在研究台的文件夹里（`data/agents/claude`、`data/agents/codex`、`data/agents/antigravity`）。研究台不读、也不另存其中的凭据，只问 CLI 有没有登录、登录的是谁。所以：
 
-接上之后岗位会变绿；如果没变，在“组织”页点“重新检测”。
+- 退出或切换研究台的登录，不影响你自己用的 Claude Code、Codex 和 Antigravity，反过来也一样；
+- 你自己的设置、插件、技能、钩子、MCP 服务器和规则不会进入研究台的调用；
+- 服务环境里的 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`GEMINI_API_KEY` 不会传给这些 CLI，研究台的调用不会悄悄改按 API 计费。
 
-接上之前也可以先试用：新建一个**沙盒**项目，在项目页把岗位换成 GPT，就能在沙盒里完整跑通。
+登录窗口没有出现时，展开登录栏里的“也可以在自己的 PowerShell 里登录”，复制那条命令自己运行，完成后点右上角“重新检测”。
+
+Claude 还有一个同厂商备份：**Anthropic API**。在“模型来源”页给 `Claude Opus 5.5 · API` 填写 Anthropic API 密钥，不用重启（也可以设置环境变量 `ANTHROPIC_API_KEY` 后重启）。
+
+**以前填过的 Claude 登录令牌**（v1.0 用 `claude setup-token` 得到的令牌，或环境变量 `CLAUDE_CODE_OAUTH_TOKEN`）：研究台登录 Claude Code 之前，它照常可用，登录栏显示“正在用旧的登录令牌”；登录之后就不再使用，可以在登录栏里删掉。研究台不再接收新的令牌。
+
+接上之后岗位会变绿；如果没变，在“模型来源”页点“重新检测”。
+
+接上之前也可以先试用：新建一个**沙盒**项目，在项目页把岗位换成已经接上的模型（例如填了密钥的 DeepSeek），就能在沙盒里完整跑通。
 
 ## 岗位与模型
 
@@ -68,12 +79,14 @@ D:\claudeuse\research-desk\.venv\Scripts\python.exe -m desk token
   - Claude（智能体和 API）：Low / Medium / High / Extra / Max，和 Claude 应用里的叫法一样（Extra 在 API 和命令行里写作 `xhigh`）。
   - GPT：轻度 / 中 / 高 / 极高 / 最高，Codex 来源还有 Ultra（最深的推理，可能把部分工作交给子智能体，更耗额度；已实测能用）。Codex 的 Persistent（长时间持续工作）不适合研究台的单次调用，没有放进来。GPT API 来源没有 Ultra，按“最高”运行。
   - DeepSeek：low / high / max（它的 API 只有这三档；medium、xhigh 按 high 运行，DeepSeek 自己也这么换算），卡片上会写明。
-  - Gemini 和通义千问不能调，按模型自己的默认。
+  - Gemini（Antigravity 和 API）：Low / Medium / High / XHigh，和 Antigravity 模型菜单里的叫法一样；Max 和 Ultra 按 XHigh 运行。Antigravity 把档位写在模型名后面（例如 `gemini-4-hydrogen-high`），测试按 Low 运行。
+  - 通义千问不能调，按模型自己的默认。
   - 研究台总是明确传档位，所以你自己在 Claude Code 或 Codex 里的设置不会带进来。
   - Claude API 在 Extra 和 Max 时把 `max_tokens` 默认提到 32000，因为思考也算在里面。回复被截断就算这次调用失败，交给备份，不会把半截回复当结果。
 - **独立复核**：作者和复核员来自不同厂商，才算独立复核。报告和绩效都会标明这一点。
-- **其他厂商**：Gemini 通过本机 `gemini` CLI 接入。DeepSeek（V4.1 Flash 和 V4 Pro）和通义千问已经配好，在“模型来源”页点“填写密钥”，粘贴 API 密钥并保存即可，不用重启。Kimi、GLM 等其他 OpenAI 兼容接口，先在 `config.toml` 里加一个来源（示例见下文“配置”），再同样填写密钥。
-- **额度**：侧栏显示 Codex 和 Claude 的剩余额度，数据来自它们自己的用量记录，并标出每家厂商是否接上。Claude 的额度要等它回复过一次才有，服务重启后会清空。没到上限时，Claude 只告诉是否到了上限，不给百分比。
+- **Gemini**：通过 Antigravity 的命令行工具 `agy` 接入，用研究台专用的 Google 登录（见上文），有 Gemini 4 Hydrogen 和它的联网版两张卡片。研究台调用时用自己定义的智能体：普通卡片没有任何工具，联网卡片只能搜索网页；Antigravity 自带的读写文件、运行命令、浏览器等工具都不开放。agy 会把每次调用存成一段对话（约半兆），研究台调用完就删掉自己的，留在研究台文件夹里超过一天的日志也会清掉。Gemini CLI 从 2026-06-18 起不再服务 Google AI Pro / Ultra 账户的登录，所以不再使用。另有 `Gemini 4 Hydrogen · API`：填 Google AI Studio 的 API 密钥，按调用计费。
+- **其他厂商**：DeepSeek（V4.1 Flash 和 V4 Pro）和通义千问已经配好，在“模型来源”页点“填写密钥”，粘贴 API 密钥并保存即可，不用重启。Kimi、GLM 等其他 OpenAI 兼容接口，先在 `config.toml` 里加一个来源（示例见下文“配置”），再同样填写密钥。
+- **额度**：侧栏显示 Codex、Claude 和 Gemini 的剩余额度，数据来自它们自己的用量记录，并标出每家厂商是否接上。Claude 的额度要等它回复过一次才有，服务重启后会清空。没到上限时，Claude 只告诉是否到了上限，不给百分比。Gemini 的额度来自研究台的 Antigravity 登录（`agy usage`），Antigravity 只报告这个账户有的额度窗口，目前只有每周一个。
 
 ## 页面
 
@@ -123,8 +136,10 @@ D:\claudeuse\research-desk\.venv\Scripts\python.exe -m desk token
 **模型来源**（侧栏“组织”下面一项）：
 
 - 按厂商分组的全部模型来源，标明是否可用，可以“重新检测”；
-- Claude 登录令牌和 API 密钥在这里填写、测试、更换、删除；
-- Codex 和 Gemini 用它们自己 CLI 的登录（`codex login`、`gemini`），研究台不保存它们的凭据，所以卡片上没有“更换”“删除”，只有“测试”：让模型回复一个词，确认登录和模型都能用，用掉极少的额度；
+- Claude、GPT 和 Gemini 三组最上面是研究台专用的 Claude Code、Codex 和 Antigravity 登录：登录、切换账号、退出登录，并显示登录的套餐（Antigravity 不报告）和邮箱。退出前会确认，有工作正在用它时会提醒；
+- 登录栏下面的卡片不另外标注怎么登录，登录栏已经说明；“测试”在卡片标题的右边。API 来源的卡片标“API · 按调用计费”，能联网的标“联网”；
+- 每张卡片都有“测试”：让这个模型回复一个词，确认登录（或密钥）和模型都能用，用掉极少的额度。测试证明登录无效时，同一个 CLI 的卡片一起标成“未通过测试”；只是某个模型不在套餐里（例如要另买用量额度）时，只标那一张；
+- API 密钥在这里填写、测试、更换、删除；
 - Codex 卡片还显示它的沙盒检查结果。
 
 **绩效**：
@@ -176,7 +191,7 @@ D:\claudeuse\research-desk\.venv\Scripts\python.exe -m desk token
 
   无论哪种方式，沙盒里的代码：
 
-  - 读：系统工具、TradingAgents 的 Python、技能目录、这项研究的 `ground/` 和自己的任务目录；读不到研究台的 `data/`（访问令牌、模型密钥）、`~/.codex`、`~/.claude`、`~/.ssh`，也看不到 Windows 凭据管理器里的条目。
+  - 读：系统工具、TradingAgents 的 Python、技能目录、这项研究的 `ground/` 和自己的任务目录；读不到研究台的 `data/`（访问令牌、模型密钥、研究台专用的 Claude Code 和 Codex 登录）、`~/.codex`、`~/.claude`、`~/.ssh`，也看不到 Windows 凭据管理器里的条目。
   - 写：只有自己的任务目录（临时文件也放在里面，结束后删掉）。
   - 联网：只经过 Codex 的代理，只能访问数据源白名单里的域名（雅虎财经、SEC EDGAR、巨潮、港交所披露易、FRED、Polymarket、StockTwits，见 `sandbox.DATA_DOMAINS`，可用 `allowed_domains` 改）；绕过代理的直连会被拦截。
   - 不能在任务目录里建指向别处的链接，运行结束后也留不下还在运行的进程（都已实测）。
@@ -260,7 +275,9 @@ t = desk.create_task(run["id"], "用 11% 股权成本重算估值", owner="equit
 | GET/PUT | `/api/org` · `/api/org/{position}` | 组织与岗位担任者 |
 | PUT | `/api/org/{position}/effort` | 岗位的思考强度：`{"effort": "low"}`，可选 low、medium、high、xhigh、max、ultra（只有 Codex 有，别的来源按 max） |
 | PUT/DELETE | `/api/providers/{id}/key` | 保存（请求体 `{"key": "..."}`）或删除某个 API 来源的密钥；响应只含是否已设置和结尾 4 位 |
-| POST | `/api/providers/{id}/test` | 用厂商的模型列表测试密钥，不生成内容 |
+| POST | `/api/providers/{id}/test` | API 来源：用厂商的模型列表测试密钥，不生成内容；CLI 来源：让模型回复一个词 |
+| POST · GET | `/api/providers/{id}/login` | 在这台电脑上打开 Claude Code 或 Codex 自己的登录窗口 · 查看登录窗口和登录状态 |
+| POST | `/api/providers/{id}/logout` | 退出研究台的 Claude Code、Codex 或 Antigravity 登录（你自己的不受影响）；没有专用登录时删除旧的 Claude 令牌 |
 | GET | `/api/inbox` · `/api/performance` · `/api/repository` · `/api/quota` | 收件箱 · 绩效 · 资料库 · 额度 |
 | GET/POST/DELETE | `/api/commander` · `/api/today` | 总助理 · 今天清单 |
 
@@ -281,9 +298,15 @@ base_url = "https://api.moonshot.cn/v1"
 api_key_env = "MOONSHOT_API_KEY"
 ```
 
-**API 密钥和 Claude 登录令牌**：Claude 智能体来源的登录令牌和 API 密钥存在同一个地方、按同样的方式保护，存为 `CLAUDE_CODE_OAUTH_TOKEN`；调用 Claude 时只交给 `claude` 子进程，Codex、数据脚本和 Edge 都拿不到。它的“测试”是让该来源的模型回复一个词；令牌被拒时，五个 Claude 智能体来源一起标成“未通过测试”。下面关于 API 密钥的说明，除测试方式外，同样适用于令牌。
+**Claude Code 和 Codex 的登录**：研究台专用，由 CLI 自己保存在 `data/agents/claude`（作为 `CLAUDE_CONFIG_DIR`）和 `data/agents/codex`（作为 `CODEX_HOME`）。研究台从不读取其中的凭据文件，只运行 CLI 自己的 `auth status`、`login status` 和 Codex app-server 的 `account/read`，看有没有登录、登录的是谁；登录和退出也都交给 CLI 自己的命令。Codex 能用 Windows 凭据管理器时存在那里，否则存成它文件夹里的文件（`[agents] codex_credentials`，默认 `auto`）。研究台的 Codex 沙盒设置也放在 `data/agents/codex`，不再用 `~/.codex`。
 
-在“模型来源”页填写的密钥按环境变量名保存在 `data/model_keys.json`。在 Windows 下用你的 Windows 账户加密（DPAPI），换一个 Windows 用户就解不开；在其他系统上只做了编码，靠文件权限保护。用同一个环境变量的来源共用一把密钥，例如 DeepSeek 的两个模型都用 `DEEPSEEK_API_KEY`。界面里填的密钥优先；没有填，就读同名环境变量。密钥不会通过 API 返回（界面只显示结尾 4 位），不会写进日志、事件和报告，也不会放进子进程的环境变量。Codex（执行端和复核）在沙盒里读不到 `data/`，所以它运行的代码既拿不到密钥文件，也拿不到访问令牌。服务自己环境里的模型密钥和 Claude 令牌也不会传给子进程：数据脚本、报告渲染和 Edge 一个都拿不到，Codex 只拿到 OpenAI 的，Claude CLI 只拿到 Anthropic 的。名字像凭据的其他环境变量（带 TOKEN、SECRET、PASSWORD、API_KEY 等字样）也一律不传给子进程；执行端沙盒里的代码只看得到系统的基本变量。“测试”只请求厂商的模型列表，不生成内容，用来确认密钥有效、配置的模型名还在。测试证明密钥无效（HTTP 401/403）时，共用这把密钥的来源都会标成“未通过测试”；模型名已下线时，只标那一个来源。被标出的来源按不可用处理，岗位改用备选或停下来，直到换了密钥或重新测试通过。这个结果只记在内存里，服务重启后要重新测试；网络不通不算失败。发给模型的提示词和记下的输出都会先脱敏。
+**Antigravity 的登录**：agy 没有指定登录位置的设置，它把登录放在家目录的 `~/.gemini` 下，和你自己的 Antigravity 应用、命令行、IDE 共用。所以研究台运行 agy 时把它的家目录（`USERPROFILE` 和 `HOME`）指向 `data/agents/antigravity`，登录、它自己的设置和对话都留在那里。研究台只运行 `agy login --status`、`agy models` 和 `agy usage --json`，从不读取登录文件。这个文件夹里还有研究台写的两个智能体定义（`.gemini/config/agents/research-desk.md` 和 `research-desk-web.md`）和一份设置（`.research-desk/settings.json`）：拒绝读写文件、运行命令、读网页、调用 MCP 等所有工具动作，并用最严格的审核模式，没有终端的调用遇到要审核的动作一律按拒绝处理。
+
+三个文件夹都在 `data/` 下，沙盒里的代码读不到。
+
+**旧的 Claude 登录令牌**和 API 密钥存在同一个地方、按同样的方式保护，存为 `CLAUDE_CODE_OAUTH_TOKEN`。研究台还没有自己的 Claude Code 登录时，它只交给 `claude` 子进程；登录之后不再使用。
+
+在“模型来源”页填写的密钥按环境变量名保存在 `data/model_keys.json`。在 Windows 下用你的 Windows 账户加密（DPAPI），换一个 Windows 用户就解不开；在其他系统上只做了编码，靠文件权限保护。用同一个环境变量的来源共用一把密钥，例如 DeepSeek 的两个模型都用 `DEEPSEEK_API_KEY`。界面里填的密钥优先；没有填，就读同名环境变量。密钥不会通过 API 返回（界面只显示结尾 4 位），不会写进日志、事件和报告，也不会放进子进程的环境变量。Codex（执行端和复核）在沙盒里读不到 `data/`，所以它运行的代码既拿不到密钥文件，也拿不到访问令牌。服务自己环境里的模型密钥和令牌也不会传给子进程：数据脚本、报告渲染和 Edge 一个都拿不到，Claude Code、Codex 和 Antigravity 也拿不到（它们只用研究台自己的登录）。名字像凭据的其他环境变量（带 TOKEN、SECRET、PASSWORD、API_KEY 等字样）也一律不传给子进程；执行端沙盒里的代码只看得到系统的基本变量。“测试”只请求厂商的模型列表，不生成内容，用来确认密钥有效、配置的模型名还在。测试证明密钥无效（HTTP 401/403）时，共用这把密钥的来源都会标成“未通过测试”；模型名已下线时，只标那一个来源。被标出的来源按不可用处理，岗位改用备选或停下来，直到换了密钥或重新测试通过。这个结果只记在内存里，服务重启后要重新测试；网络不通不算失败。发给模型的提示词和记下的输出都会先脱敏。
 
 ## 以后开放给别人
 
@@ -293,7 +316,7 @@ api_key_env = "MOONSHOT_API_KEY"
 - 在 `allowed_hosts` 里加上域名；
 - 按用户发令牌（现在只有一个）；
 - 加限流和用量配额；
-- 想清楚消耗的是谁的模型额度：现在用的是你本人的 Codex 和 Claude 登录。
+- 想清楚消耗的是谁的模型额度：现在用的是研究台登录的 Claude、ChatGPT 和 Google 账户（通常就是你本人的）。
 
 ## 文件
 
@@ -301,6 +324,8 @@ api_key_env = "MOONSHOT_API_KEY"
 config.example.toml  默认配置；config.toml 只写你要覆盖的项
 data/
   api_token.txt      API 令牌（不要外传）
+  model_keys.json    界面里填的 API 密钥（Windows 下加密）
+  agents/            研究台专用的 Claude Code 登录（claude/）、Codex 登录与沙盒设置（codex/）、Antigravity 的家目录（antigravity/），由 CLI 自己保存
   org.json           组织页改过的岗位担任者
   projects/          覆盖项目（台账编号、岗位覆盖、默认值）
   commander.json     总助理对话；today.json 今天清单；prices.json 收盘价缓存；feedback.jsonl 你的反馈
@@ -310,6 +335,7 @@ runs/<id>/           每次研究：
                        ground/ 取证数据 · roles/ 角色输出 · calls/ 每次模型调用的提示词与回答
                        work/ 执行端的计算目录 · report/ 报告
 desk/                pipeline.py 六个阶段 · room.py 房间讨论与任务 · org.py 岗位 · providers.py 模型来源
+                     agents.py 研究台专用的 CLI 登录 · signin.py 登录小窗口
                      ledger.py 台账 · evidence.py 机器核对 · render.py 报告重建 · commander.py 总助理
                      inbox.py · performance.py · repository.py · server.py API · ui/ 页面
 desk/tools/          ri_model.py 剩余收益模型 · peer_metrics.py · price_series.py

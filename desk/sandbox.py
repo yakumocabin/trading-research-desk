@@ -11,7 +11,8 @@ Commands the model writes then run in a named permission profile:
   A Codex engineer runs its own commands in it (`codex exec`); for any other model holding the post, the desk runs the
   script the model wrote in it (`command`, engineer.py). Its settings live in [engineer] (engineer_settings).
 
-Neither profile can read the desk's data folder (API token, saved keys), Codex's or Claude's login folders or ~/.ssh.
+Neither profile can read the desk's data folder (API token, saved keys, the desk's own Claude Code and Codex logins:
+agents.py), your own Codex and Claude login folders or ~/.ssh.
 On Windows the profile runs in Codex's MXC sandbox. MXC also blocks direct connections that skip the proxy and hides
 the user's Windows credentials. `check()` proves on this machine that the profile holds before the engineer runs, with the same `codex sandbox`
 command the desk's own runner uses.
@@ -252,7 +253,7 @@ def check(kind: str, cfg: dict, binary: str, refresh: bool = False) -> tuple[boo
 
 
 def _probe(kind: str, cfg: dict, binary: str) -> tuple[bool, str]:
-    from . import procs
+    from . import agents, procs
     canary = config.DATA / "sandbox_canary.txt"  # holds nothing secret: it only shows whether the data folder is readable
     config.DATA.mkdir(exist_ok=True)
     if not canary.exists():
@@ -269,7 +270,7 @@ def _probe(kind: str, cfg: dict, binary: str) -> tuple[bool, str]:
         except SandboxError as exc:
             return False, str(exc)
         try:
-            r = procs.run(cmd, timeout=120, cwd=work, env=procs.child_env())
+            r = procs.run(cmd, timeout=120, cwd=work, env=agents.env("codex", procs.child_env()))  # as the runner does
         except (OSError, subprocess.TimeoutExpired) as exc:
             return False, f"Codex 沙盒没有启动（{type(exc).__name__}）"
         text = r.stdout.decode("utf-8", "replace")

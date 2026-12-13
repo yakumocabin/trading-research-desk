@@ -22,7 +22,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import procs, sandbox
+from . import agents, procs, sandbox
 from .config import path
 from .privacy import diagnostic, redact
 from .providers import ProviderError, sandbox_binary
@@ -223,7 +223,8 @@ def execute(binary: str, cfg: dict, wd: Path, reads, script: str, owner: str | N
     argv = [str(path("ta_python")), "-X", "utf8", "-B", "-I", script]
     cmd = sandbox.command(binary, "engineer", cfg, wd, argv, reads)
     try:
-        r = procs.run(cmd, owner=owner, timeout=RUN_TIMEOUT, cwd=wd, env=procs.child_env())
+        # Codex keeps its sandbox setup in its home folder: the desk's own, as for every desk call to Codex.
+        r = procs.run(cmd, owner=owner, timeout=RUN_TIMEOUT, cwd=wd, env=agents.env("codex", procs.child_env()))
     except subprocess.TimeoutExpired:
         return None, f"运行超过 {RUN_TIMEOUT} 秒，被停止了。"
     out = r.stdout.decode("utf-8", "replace").strip()

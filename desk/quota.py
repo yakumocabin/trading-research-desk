@@ -1,4 +1,4 @@
-"""Read only quota records from local CLI output."""
+"""Read only quota records from local CLI output, and what Antigravity reports for the desk's own login."""
 from __future__ import annotations
 
 import json
@@ -88,15 +88,51 @@ def remember_claude(event: dict) -> None:
             _CLAUDE["updated"] = datetime.now().astimezone().isoformat()
 
 
-def vendors(ids: list[str], names: dict) -> list[dict]:
+def gemini_quota(usage: dict | None) -> dict:
+    """The desk's Antigravity quota (agents.usage) as the panel's windows. Antigravity groups models that share a limit
+    (its Gemini models, and the other vendors' models it also offers); the desk's cards are Gemini, so that group."""
+    empty = {"five_hour": None, "week": None, "updated": None}
+    groups = [g for g in (usage or {}).get("groups") or () if isinstance(g, dict)]
+    group = next((g for g in groups if "gemini" in f"{g.get('name', '')} {g.get('description', '')}".lower()),
+                 groups[0] if groups else None)
+    if not group:
+        return empty
+    out = dict(empty, updated=usage.get("updated"))
+    for bucket in group.get("buckets") or ():
+        if not isinstance(bucket, dict):
+            continue
+        window = f"{bucket.get('window', '')} {bucket.get('id', '')}".lower()
+        slot = "week" if "week" in window else "five_hour" if "hour" in window or "5h" in window else None
+        if not slot or out[slot]:
+            continue
+        try:
+            left = max(0., min(1., float(bucket["remaining_fraction"])))
+        except (KeyError, TypeError, ValueError):
+            left = None
+        try:
+            reset = _time(bucket.get("reset_time"))
+        except (TypeError, ValueError, OverflowError, OSError):
+            reset = None
+        out[slot] = {"left": left, "resets_at": reset}
+    return out if out["five_hour"] or out["week"] else empty
+
+
+def vendors(ids: list[str], names: dict, gemini: dict | None = None) -> list[dict]:
+    """gemini: the desk's Antigravity quota (agents.usage), when it has a login there."""
     rows = []
     for vendor in dict.fromkeys(ids):
         row = {"vendor": vendor, "name": names.get(vendor, vendor), "source": "厂商未提供",
                "five_hour": None, "week": None, "updated": None}
         if vendor == "gpt":
-            row.update(name="Codex", source="来自本机 Codex CLI 缓存", **codex_quota())
+            # Your own Codex's session files: desk calls run on the desk's own login and keep no sessions (agents.py),
+            # so these limits are the desk's only when it signed in with the same ChatGPT account.
+            row.update(name="Codex", source="来自你自己的 Codex CLI 缓存", **codex_quota())
         if vendor == "claude":
             with _LOCK:
                 row.update(source="来自 CLI 输出", **_CLAUDE)
+        if vendor == "gemini":
+            got = gemini_quota(gemini)
+            if got["five_hour"] or got["week"]:
+                row.update(source="来自研究台的 Antigravity 登录", **got)
         rows.append(row)
     return rows

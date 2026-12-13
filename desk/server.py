@@ -27,12 +27,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import (__version__, commander, config, dashboard, inbox, jobs, keystore, ledger, org, performance, prices,
-               procs, projects, quota, repository, room, today)
+from . import (__version__, agents, commander, config, dashboard, inbox, jobs, keystore, ledger, org, performance,
+               prices, procs, projects, quota, repository, room, today)
 from .config import api_token, settings
 from .pipeline import reverify, run_pipeline, stop_run
 from .privacy import diagnostic, redact
-from .providers import VENDORS, Provider, key_changed, refresh_all, registry
+from .providers import CLAUDE_TOKEN_ENV, VENDORS, Provider, gemini_usage, key_changed, refresh_all, registry
 from .roles import ROLES
 from .store import STAGE_ZH, STAGES, Run, now
 
@@ -509,20 +509,32 @@ def refresh_providers():
     return {"providers": refresh_all()}
 
 
-def _key_provider(pid: str) -> Provider:
+def _provider(pid: str) -> Provider:
     p = registry().get(pid)
     if p is None:
         raise HTTPException(404, "没有这个模型来源")
-    if not p.secret:
-        raise HTTPException(422, "这个来源用本机登录，没有 API 密钥可填。")
     return p
+
+
+def _key_provider(pid: str, legacy: bool = False) -> Provider:
+    """A source with an API key. legacy: also the Claude sources, whose old saved login token may only be deleted."""
+    p = _provider(pid)
+    if legacy and p.kind == "claude_cli":
+        return p
+    if not p.secret:
+        raise HTTPException(422, "这个来源用研究台专用登录，没有 API 密钥可填：在「模型来源」页点「登录」。" if p.managed
+                            else "这个来源用本机登录，没有 API 密钥可填。")
+    return p
+
+
+def _shared(p: Provider) -> list[str]:
+    """The other sources that use the same credential: the same API key, or the desk's same CLI login."""
+    return [o.name for o in registry().values() if o.name != p.name and o.group and o.group == p.group]
 
 
 def _key_updated(p: Provider) -> dict:
     key_changed(p.key_env)
-    shared = [other.name for other in registry().values()
-              if other.secret and other.name != p.name and other.key_env == p.key_env]
-    return {"provider": p.describe(), "shared": shared}
+    return {"provider": p.describe(), "shared": _shared(p)}
 
 
 @app.put("/api/providers/{pid}/key", dependencies=[Depends(auth)])
@@ -545,22 +557,74 @@ async def validation_error(request: Request, exc: RequestValidationError):
 
 @app.delete("/api/providers/{pid}/key", dependencies=[Depends(auth)])
 def delete_provider_key(pid: str):
-    p = _key_provider(pid)
+    p = _key_provider(pid, legacy=True)
     keystore.delete(p.key_env)
     return _key_updated(p)
 
 
 @app.post("/api/providers/{pid}/test", dependencies=[Depends(auth)])
 def test_provider_key(pid: str):
-    p = registry().get(pid)
-    if p is not None and p.kind in ("codex", "gemini_cli"):  # their own CLI login: a one-word reply proves it
+    p = _provider(pid)
+    if p.agent:  # a CLI keeps its own login: a one-word reply proves it
         return p.check_login()
     return _key_provider(pid).check_key()
 
 
+def _login_provider(pid: str) -> Provider:
+    p = _provider(pid)
+    if not p.managed:
+        raise HTTPException(422, "这个来源没有研究台专用的登录。")
+    return p
+
+
+def _login_view(p: Provider, **extra) -> dict:
+    return {**extra, "provider": p.describe(), "shared": _shared(p)}
+
+
+@app.post("/api/providers/{pid}/login", dependencies=[Depends(auth)])
+def provider_login(pid: str):
+    """Open the CLI's own login in a window on this computer (agents.start_signin). You sign in in the browser; the
+    CLI keeps the login in the desk's folder. GET on the same path reports how it is going."""
+    p = _login_provider(pid)
+    binary = p.binary()
+    if not binary:
+        raise HTTPException(409, p.how_to_enable)
+    try:
+        agents.start_signin(p.kind, binary)
+    except agents.AgentError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except OSError as exc:
+        raise HTTPException(500, f"没能打开登录窗口（{type(exc).__name__}）。可以复制卡片上的命令，在自己的 PowerShell 里运行。") from None
+    return _login_view(p)
+
+
+@app.get("/api/providers/{pid}/login", dependencies=[Depends(auth)])
+def provider_login_state(pid: str):
+    return _login_view(_login_provider(pid))
+
+
+@app.post("/api/providers/{pid}/logout", dependencies=[Depends(auth)])
+def provider_logout(pid: str):
+    """Sign the desk out of this CLI (your own Claude Code or Codex stays signed in). Without a desk login, a Claude
+    source may still run on the old saved token: then that token is deleted instead."""
+    p = _login_provider(pid)
+    info = p.login_info()
+    if info["signed_in"]:
+        ok, message = agents.logout(p.kind, p.binary())
+    elif info["legacy"] and info["legacy"]["source"] == "saved":
+        keystore.delete(CLAUDE_TOKEN_ENV)
+        key_changed(CLAUDE_TOKEN_ENV)
+        ok, message = True, "已删除旧的登录令牌。"
+    elif info["legacy"]:
+        ok, message = False, f"旧令牌来自环境变量 {CLAUDE_TOKEN_ENV}，研究台删不掉：请自己去掉这个变量。"
+    else:
+        ok, message = True, "研究台本来就没有登录。"
+    return _login_view(p, ok=ok, message=message)
+
+
 @app.get("/api/quota", dependencies=[Depends(auth)])
 def quota_info():
-    return {"vendors": quota.vendors([p.vendor for p in registry().values()], VENDORS)}
+    return {"vendors": quota.vendors([p.vendor for p in registry().values()], VENDORS, gemini=gemini_usage())}
 
 
 @app.get("/api/working", dependencies=[Depends(auth)])

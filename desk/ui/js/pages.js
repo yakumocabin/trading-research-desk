@@ -218,49 +218,185 @@ export async function sources() {
   provs.forEach((p) => (byV[p.vendor] = byV[p.vendor] || []).push(p));
   view().innerHTML = `<div class="page">
     <h1>模型来源</h1>
-    <p class="lede">研究台能用的模型，按厂商分组。Claude 智能体用登录令牌，API 来源用 API 密钥，都只保存在这台电脑上；Codex 和 Gemini 用它们自己 CLI 的登录，研究台不保存。哪个岗位由哪个模型担任、思考强度多高，在“组织”页设置。</p>
+    <p class="lede">研究台能用的模型，按厂商分组。Claude Code、Codex 和 Antigravity 用研究台专用的登录：点「登录」，在浏览器里用你的账户授权，登录由它们自己保存在研究台的文件夹里，和你自己电脑上的 Claude Code、Codex、Antigravity 互不影响。API 来源用 API 密钥，只保存在这台电脑上。哪个岗位由哪个模型担任、思考强度多高，在“组织”页设置。</p>
     <div class="seclabel">${provs.filter((p) => p.available).length}/${provs.length} 可用</div>
-    ${Object.entries(byV).map(([v, ps]) => `<div style="margin-bottom:14px"><div class="muted" style="font-size:13px;margin:0 0 6px 2px">${esc(VEND[v] || v)}</div><div class="prov">${ps.map((p) => `
-      <div class="pv">${orb(p.vendor, 26, p.available ? "" : "off")}<div class="pvb">
-        <div class="l">${esc(p.label)}<span class="ag">${p.agent ? "智能体 CLI" : "API"}</span>${p.web ? `<span class="ag">联网</span>` : ""}<span class="dot ${p.available ? "ok" : "bad"}" title="${p.available ? "可用" : "不可用"}"></span></div>
-        <div class="s"><span class="mono">${esc(p.id)}</span> · ${esc(p.model || "CLI 默认模型")} · ${esc(provStatus(p))}</div>
-        ${p.sandbox ? `<div class="sbx ${p.sandbox.ok ? "ok" : "bad"}" title="${p.sandbox.kind === "engineer" ? "执行端的计算任务在这个沙盒里运行" : "这个来源的命令在只读沙盒里运行"}">${p.sandbox.ok ? I.check : I.alert}<span>${esc(p.sandbox.detail)}</span></div>` : ""}
-        ${p.key ? keyRow(p) : p.available && LOGIN[p.kind] ? loginRow(p) : !p.available && p.how_to_enable ? `<div class="how">${esc(p.how_to_enable)}</div>` : ""}</div></div>`).join("")}</div></div>`).join("")}
+    ${Object.entries(byV).map(([v, ps]) => `<div style="margin-bottom:14px"><div class="muted" style="font-size:13px;margin:0 0 6px 2px">${esc(VEND[v] || v)}</div>
+      ${accounts(ps)}<div class="prov">${ps.map(provCard).join("")}</div></div>`).join("")}
   </div>`;
+  provs.forEach((p) => { if (p.login && p.login.signin && p.login.signin.running) watchSignin(p.id); });
 }
 // The page you are on after a key or source action: the sources page, or the org page's refresh button.
 const rerender = () => (S.route.name === "sources" ? sources() : org());
 
-// Codex and Gemini sign in through their own CLI (codex login, gemini), which keeps the login: the desk has no key
-// to change or delete for them, only a test, which asks the model for a one-word reply.
-const LOGIN = { codex: ["Codex", "codex login"], gemini_cli: ["Gemini", "gemini"] };
-function loginRow(p) {
-  const [cli, cmd] = LOGIN[p.kind], t = KEYTEST[p.id];
-  return `<div class="key"><span>用本机 ${cli} CLI 自己的登录（<span class="mono">${cmd}</span>），研究台不保存它的凭据</span><span class="grow"></span>
-       <button class="btn xs" data-act="key-test" data-p="${esc(p.id)}" title="让模型回复一个词，用掉极少的额度">测试</button></div>
-    ${t ? `<div class="kt ${t.ok ? "ok" : "bad"}">${esc(t.message)} · ${hm(t.at)}</div>` : ""}`;
+// A card under a login bar needs no tag: the bar above says how it signs in. An API source is billed per call.
+const provCard = (p) => `
+  <div class="pv">${orb(p.vendor, 26, p.available ? "" : "off")}<div class="pvb">
+    <div class="l">${esc(p.label)}${p.login ? "" : `<span class="ag">${p.agent ? "智能体 CLI" : "API · 按调用计费"}</span>`}${p.web ? `<span class="ag">联网</span>` : ""}<span class="dot ${p.available ? "ok" : "bad"}" title="${p.available ? "可用" : "不可用"}"></span>${p.login ? agentTest(p) : ""}</div>
+    <div class="s"><span class="mono">${esc(p.id)}</span> · ${esc(p.model || "CLI 默认模型")} · ${esc(provStatus(p))}</div>
+    ${p.sandbox ? `<div class="sbx ${p.sandbox.ok ? "ok" : "bad"}" title="${p.sandbox.kind === "engineer" ? "执行端的计算任务在这个沙盒里运行" : "这个来源的命令在只读沙盒里运行"}">${p.sandbox.ok ? I.check : I.alert}<span>${esc(p.sandbox.detail)}</span></div>` : ""}
+    ${p.key ? keyRow(p) : p.login ? agentRow(p) : !p.available && p.how_to_enable ? `<div class="how">${esc(p.how_to_enable)}</div>` : ""}</div></div>`;
+
+// ---- The desk's own logins for Claude Code, Codex and Antigravity (desk/agents.py). Each CLI keeps its login in a
+// folder of the desk's; the server only opens the CLI's login window, asks whether it is signed in and as whom, and runs
+// its logout.
+const sameLogin = (p) => ((S.org && S.org.providers) || []).filter((x) => x.kind === p.kind);
+const WATCH = {}; // CLI kind -> polling timer while its sign-in window is open
+
+// One bar per CLI, above its vendor's cards: every card of that CLI uses the same login.
+function accounts(ps) {
+  const seen = new Set();
+  return ps.filter((p) => p.login && !seen.has(p.kind) && seen.add(p.kind)).map(accountBar).join("");
 }
 
+function accountBar(p) {
+  const L = p.login, id = esc(p.id), cli = esc(L.cli), run = !!(L.signin && L.signin.running);
+  const legacy = L.legacy, tail = legacy && legacy.tail ? ` · 结尾 <span class="mono">${esc(legacy.tail)}</span>` : "";
+  const ok = L.signed_in || L.using === "legacy";
+  const names = sameLogin(p).map((x) => esc(x.label)).join("、");
+  let state = "", btns = "";
+  if (!L.found) {
+    state = `<span class="muted">没有找到 ${cli}</span>`;
+  } else if (L.signed_in) {
+    const who = [L.plan || L.method, L.email].filter(Boolean).map(esc).join(" · ");
+    state = `<b class="okt">已登录</b>${who ? ` · ${who}` : ""}`;
+    btns = `<button class="btn xs" data-act="login" data-p="${id}" title="在浏览器里换一个账户登录研究台">切换账号</button>
+      <button class="btn xs" data-act="logout" data-p="${id}">退出登录</button>`;
+  } else {
+    state = L.using === "legacy" ? `正在用旧的登录令牌（claude setup-token）${tail}` : `<span class="muted">研究台还没有登录</span>`;
+    btns = `<button class="btn xs dark" data-act="login" data-p="${id}">登录</button>`;
+  }
+  const cmd = L.command ? `<div class="cmd"><code>${esc(L.command)}</code><button class="btn xs" data-act="copy-login-cmd" data-p="${id}">复制</button></div>` : "";
+  const alt = !L.found || L.signed_in || !cmd ? ""
+    : run ? `<div class="alt">登录窗口没有出现？也可以在自己的 PowerShell 里运行这条命令，登录同样只保存在研究台的文件夹里；完成后点右上角「重新检测」。${cmd}</div>`
+    : `<details class="alt"><summary>也可以在自己的 PowerShell 里登录</summary>运行这条命令，登录同样只保存在研究台的文件夹里；完成后点右上角「重新检测」。${cmd}</details>`;
+  const saved = legacy && legacy.source === "saved";
+  const delBtn = saved ? `<button class="btn xs" data-act="legacy-del" data-p="${id}">删除旧令牌</button>` : "";
+  const note = !legacy ? ""
+    : L.signed_in ? `<div class="key note"><span>${saved ? `还保存着旧的登录令牌${tail}` : `环境变量 <span class="mono">CLAUDE_CODE_OAUTH_TOKEN</span> 里还有旧令牌`}，研究台已经不用它了。</span><span class="grow"></span>${delBtn}</div>`
+    : `<div class="key note"><span>点「登录」改用研究台专用登录，旧令牌就不再使用，可以删掉。</span><span class="grow"></span>${delBtn}</div>`;
+  const failed = L.signin && L.signin.ok === false && !L.signed_in;
+  return `<div class="prov acct"><div class="pv">${orb(p.vendor, 26, ok ? "" : "off")}<div class="pvb">
+    <div class="l">${cli} 登录<span class="ag">研究台专用</span><span class="dot ${ok ? "ok" : "bad"}" title="${ok ? "已登录" : "未登录"}"></span></div>
+    <div class="s">用你的 ${esc(L.account)} 账户，${names} 都用这个登录。它只保存在研究台自己的文件夹里，你自己电脑上的 ${cli} 不受影响。</div>
+    <div class="key"><span>${state}</span><span class="grow"></span>${run ? "" : btns}</div>
+    ${run ? `<div class="kt wait">${esc(L.signin.message)}</div>` : failed ? `<div class="kt bad">${esc(L.signin.message)}</div>` : ""}
+    ${L.error ? `<div class="kt bad">${esc(L.error)}</div>` : ""}
+    ${alt}${note}
+    ${!L.found ? `<div class="how">${esc(p.how_to_enable)}</div>` : ""}</div></div></div>`;
+}
+
+// On the title line of each card of a CLI, once the desk is signed in: a test of that model with the desk's login.
+function agentTest(p) {
+  const L = p.login;
+  if (!L.signed_in && L.using !== "legacy") return "";
+  const how = L.using === "legacy" ? "（用旧的登录令牌）" : "";
+  return `<span class="grow"></span><button class="btn xs" data-act="key-test" data-p="${esc(p.id)}" title="让模型回复一个词，用掉极少的额度${how}">测试</button>`;
+}
+
+// Under it: the last test, or why this model cannot run although the desk is signed in.
+function agentRow(p) {
+  const L = p.login, t = KEYTEST[p.id];
+  if (!L.signed_in && L.using !== "legacy") return "";
+  return t ? `<div class="kt ${t.ok ? "ok" : "bad"}">${esc(t.message)} · ${hm(t.at)}</div>`
+    : !p.available ? `<div class="kt bad">${esc(p.status)}</div>` : "";
+}
+
+// While a sign-in window is open, ask every 2 seconds how it is going (for up to 15 minutes; opening the page again
+// carries on). When it closes, the page shows the new login.
+function watchSignin(id) {
+  const p = provById(id);
+  if (!p || WATCH[p.kind]) return;
+  const kind = p.kind, until = Date.now() + 15 * 60e3;
+  const tick = async () => {
+    let L;
+    try { L = (await api(`/api/providers/${encodeURIComponent(id)}/login`)).provider.login; } catch { delete WATCH[kind]; return; }
+    if (L.signin && L.signin.running) {
+      if (Date.now() < until) WATCH[kind] = setTimeout(tick, 2000); else delete WATCH[kind];
+      return;
+    }
+    delete WATCH[kind];
+    if (L.signin) toast(L.signed_in ? `研究台已登录 ${L.cli}${L.email ? `（${L.email}）` : ""}` : L.signin.message, !L.signed_in);
+    sameLogin(p).forEach((x) => delete KEYTEST[x.id]);
+    await syncSide();
+    if (S.route.name === "sources") sources();
+  };
+  WATCH[kind] = setTimeout(tick, 2000);
+}
+
+ACT["login"] = async (el) => {
+  const p = provById(el.dataset.p);
+  if (!p || !p.login) return;
+  el.disabled = true;
+  try {
+    await post(`/api/providers/${encodeURIComponent(p.id)}/login`);
+  } catch (e) {
+    el.disabled = false;
+    if (e.status !== 401) toast(e.message, true);
+    return;
+  }
+  toast(`已打开 ${p.login.cli} 的登录窗口：在浏览器里登录并授权`);
+  rerender();
+};
+
+ACT["logout"] = async (el) => {
+  const p = provById(el.dataset.p);
+  if (!p || !p.login) return;
+  const L = p.login, group = sameLogin(p), names = group.map((x) => esc(x.label)).join("、");
+  const busy = (S.working || []).filter((w) => group.some((x) => x.model === w.model && x.vendor === w.vendor)).length;
+  const warn = busy ? `<b>有 ${busy} 项工作正在用它</b>，退出后它们接下来的调用会失败。` : "";
+  const after = L.legacy ? "退出后研究台会改用保存的旧令牌；不想再用它，就接着点「删除旧令牌」。" : `退出后 ${names} 不可用，直到重新登录。`;
+  const ok = await confirmBox(`退出研究台的 ${L.cli} 登录？`, `${warn}${after}你自己电脑上的 ${esc(L.cli)} 不受影响。`, "退出登录", true);
+  if (!ok) return;
+  el.disabled = true;
+  let r;
+  try {
+    r = await post(`/api/providers/${encodeURIComponent(p.id)}/logout`);
+  } catch (e) {
+    el.disabled = false;
+    if (e.status !== 401) toast(e.message, true);
+    return;
+  }
+  group.forEach((x) => delete KEYTEST[x.id]);
+  toast(r.message, !r.ok);
+  await syncSide();
+  rerender();
+};
+
+ACT["legacy-del"] = async (el) => {
+  const p = provById(el.dataset.p);
+  if (!p || !p.login || !p.login.legacy) return;
+  const L = p.login, group = sameLogin(p), names = group.map((x) => esc(x.label)).join("、");
+  const text = L.signed_in ? `研究台已经用自己的 ${esc(L.cli)} 登录，旧令牌不再使用。删除后不能恢复。`
+    : `删除后 ${names} 不可用，直到研究台登录 ${esc(L.cli)}。删除后不能恢复。`;
+  if (!(await confirmBox("删除旧的登录令牌？", text, "删除", true))) return;
+  await del(`/api/providers/${encodeURIComponent(p.id)}/key`);
+  group.forEach((x) => delete KEYTEST[x.id]);
+  toast("已删除旧的登录令牌");
+  await syncSide();
+  rerender();
+};
+
+ACT["copy-login-cmd"] = async (el) => {
+  const p = provById(el.dataset.p);
+  try { await navigator.clipboard.writeText(p.login.command); toast("命令已复制，粘贴到 PowerShell 里运行"); }
+  catch { toast("复制失败，请手动选中命令复制", true); }
+};
+
 // ---- API keys. The server never sends a key back: only whether one is set, where it comes from and its last 4 characters.
-const KEYTEST = {}; // last key test per source, shown under its card: { ok, message, at }
+const KEYTEST = {}; // last test per source, shown under its card: { ok, message, at }
 const provById = (id) => ((S.org && S.org.providers) || []).find((x) => x.id === id);
 // Sources that read the same environment variable share one key (DeepSeek Flash and Pro, for example).
 const keyPeers = (p) => ((S.org && S.org.providers) || []).filter((x) => x.id !== p.id && x.key && x.key.env === p.key.env);
 
-// The Claude CLI takes a login token (from `claude setup-token`); API sources take an API key.
-const noun = (p) => (p.key_kind === "token" ? "令牌" : "密钥");
-
 function keyRow(p) {
-  const k = p.key, t = KEYTEST[p.id], id = esc(p.id), n = noun(p);
-  const where = k.source === "saved" ? `${n}已保存` : `${n}来自环境变量 <span class="mono">${esc(k.env)}</span>`;
+  const k = p.key, t = KEYTEST[p.id], id = esc(p.id);
+  const where = k.source === "saved" ? "密钥已保存" : `密钥来自环境变量 <span class="mono">${esc(k.env)}</span>`;
   const row = k.set
     ? `<span>${where}${k.tail ? ` · 结尾 <span class="mono">${esc(k.tail)}</span>` : ""}</span><span class="grow"></span>
        <button class="btn xs" data-act="key-test" data-p="${id}">测试</button>
        <button class="btn xs" data-act="key-set" data-p="${id}">更换</button>
        ${k.source === "saved" ? `<button class="btn xs" data-act="key-del" data-p="${id}">删除</button>` : ""}`
-    : p.key_kind === "token"
-      ? `<button class="btn xs dark" data-act="key-set" data-p="${id}">填写令牌</button><span class="muted">还没有登录令牌</span>`
-      : `<button class="btn xs dark" data-act="key-set" data-p="${id}">填写密钥</button><span class="muted">或设置环境变量 <span class="mono">${esc(k.env)}</span></span>`;
+    : `<button class="btn xs dark" data-act="key-set" data-p="${id}">填写密钥</button><span class="muted">或设置环境变量 <span class="mono">${esc(k.env)}</span></span>`;
   // The server remembers a failed test (bad key, retired model) across reloads; this page remembers the latest result.
   const last = t ? `<div class="kt ${t.ok ? "ok" : "bad"}">${esc(t.message)} · ${hm(t.at)}</div>`
     : !p.available && k.set ? `<div class="kt bad">${esc(p.status)}</div>` : "";
@@ -282,23 +418,14 @@ async function keyTest(id) {
 ACT["key-set"] = (el) => {
   const p = provById(el.dataset.p);
   if (!p || !p.key) return;
-  const peers = keyPeers(p), token = p.key_kind === "token", n = noun(p);
-  const share = peers.length ? `${peers.map((x) => esc(x.label)).join("、")} 也用这把${n}。` : "";
-  const keep = `${n}只保存在这台电脑的研究台数据目录里（Windows 下用你的账户加密），保存后不再完整显示，也不会写进日志、事件或报告。`;
-  const intro = token
-    ? `<div class="sub">研究台用 Claude 桌面版自带的 claude 程序，它需要一个长期有效的登录令牌。</div>
-      <ol class="steps">
-        <li>在终端（PowerShell）运行下面这条命令。它会打开浏览器，让你登录 Claude 账户并授权。
-          <div class="cmd"><code>${esc(p.setup)}</code><button class="btn xs" data-act="copy-setup" data-p="${esc(p.id)}">复制</button></div></li>
-        <li>授权后终端会显示一串以 <span class="mono">sk-ant-oat</span> 开头的令牌，完整复制，粘贴到下面。</li>
-      </ol>
-      <div class="sub">${keep}${share}保存后会让 Claude 回复一个词来测试，用掉极少的订阅额度。不用设置环境变量，也不用重启。</div>`
-    : `<div class="sub">${keep}${share}</div>`;
+  const peers = keyPeers(p);
+  const share = peers.length ? `${peers.map((x) => esc(x.label)).join("、")} 也用这把密钥。` : "";
+  const keep = "密钥只保存在这台电脑的研究台数据目录里（Windows 下用你的账户加密），保存后不再完整显示，也不会写进日志、事件或报告。";
   const d = dialog(`
-    <h2>${p.key.set ? "更换" : "填写"} ${token ? "Claude 登录令牌" : `${esc(VEND[p.vendor] || p.label)} API 密钥`}</h2>
-    ${intro}
+    <h2>${p.key.set ? "更换" : "填写"} ${esc(VEND[p.vendor] || p.label)} API 密钥</h2>
+    <div class="sub">${keep}${share}</div>
     <form class="form" id="keyForm" autocomplete="off">
-      <label class="full">${token ? "登录令牌" : "API 密钥"}<input id="keyIn" type="password" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="${token ? "sk-ant-oat…" : p.vendor === "deepseek" ? "sk-…" : "粘贴密钥"}"></label>
+      <label class="full">API 密钥<input id="keyIn" type="password" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="${p.vendor === "deepseek" ? "sk-…" : "粘贴密钥"}"></label>
     </form>
     <div class="err" id="keyErr" hidden></div>
     <div class="acts"><button class="btn" data-act="dlg-close">取消</button><button class="btn dark" data-act="key-save" data-p="${esc(p.id)}">保存并测试</button></div>`, { kind: "key" });
@@ -308,18 +435,12 @@ ACT["key-set"] = (el) => {
   setTimeout(() => $("#keyIn")?.focus(), 30);
 };
 
-ACT["copy-setup"] = async (el) => {
-  const p = provById(el.dataset.p);
-  try { await navigator.clipboard.writeText(p.setup); toast("命令已复制，粘贴到终端里运行"); }
-  catch { toast("复制失败，请手动选中命令复制", true); }
-};
-
 ACT["key-save"] = async (el) => {
-  const inp = $("#keyIn"), err = $("#keyErr"), p = provById(el.dataset.p) || {}, n = noun(p);
+  const inp = $("#keyIn"), err = $("#keyErr");
   const show = (m) => { err.textContent = m; err.hidden = false; };
   const v = (inp && inp.value) || "";
-  if (!v.trim()) return show(`请先粘贴${n}。`);
-  if (/^\s*rd_/.test(v)) return show(`这是研究台的访问令牌（rd_ 开头），不是模型的${p.key_kind === "token" ? "登录令牌" : " API 密钥"}。`);
+  if (!v.trim()) return show("请先粘贴密钥。");
+  if (/^\s*rd_/.test(v)) return show("这是研究台的访问令牌（rd_ 开头），不是模型的 API 密钥。");
   el.disabled = true;
   let r;
   try {
@@ -331,11 +452,9 @@ ACT["key-save"] = async (el) => {
   }
   inp.value = "";
   closeDialog();
-  toast(`${n}已保存，正在测试…`);
-  // An API key test only lists models, so every source sharing the key is checked. A Claude token test is a real
-  // (tiny) model call, so only the card you clicked is tested.
-  const ids = p.key_kind === "token" ? [el.dataset.p] : [el.dataset.p, ...((r && r.shared) || [])];
-  await Promise.all(ids.map(keyTest));
+  toast("密钥已保存，正在测试…");
+  // An API key test only lists models, so every source sharing the key is checked.
+  await Promise.all([el.dataset.p, ...((r && r.shared) || [])].map(keyTest));
   await syncSide();
   rerender();
 };
@@ -351,14 +470,13 @@ ACT["key-test"] = async (el) => {
 ACT["key-del"] = async (el) => {
   const p = provById(el.dataset.p);
   if (!p || !p.key) return;
-  const all = [p, ...keyPeers(p)], n = noun(p), names = all.map((x) => esc(x.label)).join("、");
-  const after = p.key_kind === "token" ? `删除后 ${names} 不再用这个令牌，没有其他登录方式就不可用。`
-    : `删除后 ${names} 改用环境变量 <span class="mono">${esc(p.key.env)}</span>，没有设置就不可用。`;
-  const ok = await confirmBox(`删除保存的${n}？`, `${after}之后可以再填。`, "删除");
+  const all = [p, ...keyPeers(p)], names = all.map((x) => esc(x.label)).join("、");
+  const after = `删除后 ${names} 改用环境变量 <span class="mono">${esc(p.key.env)}</span>，没有设置就不可用。`;
+  const ok = await confirmBox("删除保存的密钥？", `${after}之后可以再填。`, "删除");
   if (!ok) return;
   await del(`/api/providers/${encodeURIComponent(p.id)}/key`);
   all.forEach((x) => delete KEYTEST[x.id]);
-  toast(`已删除保存的${n}`);
+  toast("已删除保存的密钥");
   await syncSide();
   rerender();
 };
@@ -367,6 +485,7 @@ ACT["key-del"] = async (el) => {
 function provStatus(p) {
   const st = String(p.status || "").trim();
   if (!p.available && p.key && p.key.set) return "未通过测试"; // a key is there, but its test failed (reason below)
+  if (!p.available && p.login && p.login.found) return p.login.signed_in || p.login.using === "legacy" ? "未通过测试" : "未登录";
   if (!p.available && (!st || st === String(p.how_to_enable || "").trim())) return "未接上";
   return st.slice(0, 140);
 }

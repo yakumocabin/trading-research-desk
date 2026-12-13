@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
-from desk import (commander, config, dashboard, ground, inbox, jobs, ledger, org, outputs, performance, pipeline,
+from desk import (agents, commander, config, dashboard, ground, inbox, jobs, ledger, org, outputs, performance, pipeline,
                   prices, procs, projects, providers, quota, render, repository, room, sandbox, today)
 from desk.privacy import diagnostic, redact
 from desk.store import Run, _write_json, now
@@ -51,6 +51,11 @@ class DeskTest(unittest.TestCase):
         self.mock(providers, "_CACHE", {})
         self.mock(prices, "series", lambda symbols: {s: {} for s in symbols})
         self.mock(sandbox, "check", lambda kind, cfg, binary, refresh=False: (True, "测试沙盒"))  # no Codex in tests
+        # The desk's own CLI logins, stubbed as signed in: no test starts claude or codex to ask (agents.py).
+        self.mock(agents, "status", lambda kind, binary, refresh=False: dict(agents.signed_out(), signed_in=True))
+        self.mock(agents, "_SIGNIN", {})
+        self.mock(providers, "_FAILED", {})
+        self.mock(providers, "find_agy_bin", lambda cfg_bin="": None)  # never this computer's agy
         self.pool = providers.registry()
         self.calls = []
         for p in self.pool.values():
@@ -289,6 +294,9 @@ class DeskTest(unittest.TestCase):
         self.assertIn("--ignore-user-config", seen[0][0])
         self.assertEqual(("DEEPSEEK_API_KEY" in env, "CLAUDE_CODE_OAUTH_TOKEN" in env, env.get("FIXTURE_PLAIN")),
                          (False, False, "1"))
+        # Codex runs against the desk's own login folder, and is told how that login is stored.
+        self.assertEqual(env["CODEX_HOME"], str(config.DATA.resolve() / "agents" / "codex"))
+        self.assertIn('cli_auth_credentials_store="auto"', reader)
         self.assertEqual(("DEEPSEEK_API_KEY" in plain, "CLAUDE_CODE_OAUTH_TOKEN" in plain), (False, False))
         # anything named like a credential stays back too, unless the caller keeps it by name
         self.assertEqual(("FIXTURE_SERVICE_TOKEN" in env, "FIXTURE_SERVICE_TOKEN" in plain, kept.get("FIXTURE_SERVICE_TOKEN")),
@@ -455,6 +463,7 @@ class DeskTest(unittest.TestCase):
         self.assertIn(f"{len(sandbox.DATA_DOMAINS)} 个数据域名", why)
         cmd = run.call_args.args[0]
         self.assertEqual(cmd[cmd.index("--permission-profile") + 1], "research_desk_engineer")
+        self.assertEqual(run.call_args.kwargs["env"]["CODEX_HOME"], str(config.DATA.resolve() / "agents" / "codex"))
         self.assertIn('shell_environment_policy.inherit="core"', cmd)  # the same command the desk's runner uses
         with patch.object(procs, "run", return_value=line(**dict(good, link="linked"))):
             self.assertEqual(sandbox._probe("engineer", {"network": True}, "codex-fixture")[1],
@@ -748,7 +757,11 @@ class DeskTest(unittest.TestCase):
         pool, levels, five = self.pool, list(providers.LEVELS), list(providers.LEVELS[:5])
         self.assertEqual([pool[n].efforts for n in ("claude_opus", "claude_api_opus", "openai_api", "gpt_astra")],
                          [five] * 3 + [levels])  # ultra is Codex's own
-        self.assertEqual((pool["deepseek"].efforts, pool["qwen"].efforts, pool["gemini"].efforts), (["low", "high", "max"], [], []))
+        self.assertEqual((pool["deepseek"].efforts, pool["qwen"].efforts), (["low", "high", "max"], []))
+        gemini = ["low", "medium", "high", "xhigh"]  # Antigravity's levels, and the same on Gemini's API
+        self.assertEqual((pool["gemini_hydrogen"].efforts, pool["gemini_api"].efforts), (gemini, gemini))
+        self.assertEqual([pool["gemini_hydrogen"].effort_for(x) for x in levels], gemini + ["xhigh", "xhigh"])
+        self.assertEqual(list(pool["gemini_api"].effort_names.values()), ["Low", "Medium", "High", "XHigh"])
         self.assertEqual([pool["deepseek"].effort_for(x) for x in levels + [None]],
                          ["low", "high", "high", "high", "max", "max", None])
         self.assertEqual((pool["claude_opus"].effort_for("ultra"), pool["gpt_sol"].effort_for("ultra")), ("max", "ultra"))

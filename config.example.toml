@@ -9,7 +9,7 @@ allowed_hosts = ["127.0.0.1", "localhost"]   # Host header check (blocks DNS-reb
 # The engineer sandbox (desk/sandbox.py), whichever model holds the engineer post. A Codex engineer runs its own commands
 # in it; any other model writes Python that the desk runs in it (desk/engineer.py), so the Codex CLI must be installed
 # even then (that uses no GPT call and no Codex login). On Windows it is Codex's MXC sandbox: the code cannot read
-# data/ (API token, saved keys), ~/.codex, ~/.claude or ~/.ssh, and writes only its task folder. network = true goes
+# data/ (API token, saved keys, the desk's own CLI logins), ~/.codex, ~/.claude or ~/.ssh, and writes only its task folder. network = true goes
 # through Codex's proxy to allowed_domains only (default: the data sources in sandbox.DATA_DOMAINS); direct connections
 # are blocked. The desk checks all this before the first compute task and refuses to run without it.
 [engineer]
@@ -23,10 +23,20 @@ skill_dir = "D:/claudeuse/.claude/skills/trading-agents"
 edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
 runs_dir = "D:/claudeuse/research-desk/runs"
 
-# CLI providers use local logins. API providers use the key entered on the 模型来源 page, or the environment variable named by api_key_env.
+# The desk's own logins for Claude Code, Codex and Antigravity (desk/agents.py), made with 登录 on the 模型来源 page.
+# Each CLI keeps its login in a folder of the desk's: data/agents/claude (CLAUDE_CONFIG_DIR), data/agents/codex
+# (CODEX_HOME) and data/agents/antigravity (agy's home folder), apart from your own Claude Code, Codex and Antigravity.
+# codex_credentials says where Codex stores it: "auto" (the Windows credential store when it can, otherwise a file in
+# that folder), "keyring" or "file".
+[agents]
+codex_credentials = "auto"
+
+# claude_cli, codex and antigravity providers use the desk's own logins ([agents]). API providers use the key entered
+# on the 模型来源 page, or the environment variable named by api_key_env.
 # Effort (思考强度) is set per position in 组织, high by default, and the holder runs at the nearest level it has:
-# Claude and the OpenAI API have low / medium / high / xhigh / max, Codex also ultra, DeepSeek low / high / max (it runs
-# medium and xhigh as high), Gemini and Qwen take no setting. The org page names the levels the way each vendor does.
+# Claude and the OpenAI API have low / medium / high / xhigh / max, Codex also ultra, Gemini low / medium / high / xhigh,
+# DeepSeek low / high / max (it runs medium and xhigh as high), Qwen takes no setting. The org page names the levels the
+# way each vendor does.
 # For another compatible API, efforts = ["low", "high"] lists the levels it accepts as reasoning_effort; efforts = []
 # turns the setting off for a source.
 
@@ -82,9 +92,20 @@ model = "gpt-6.3-astra"
 sandbox = "workspace-write"
 label = "Codex · GPT-6.3-Astra"
 
-[providers.gemini]
-kind = "gemini_cli"
-model = ""
+# Gemini through Antigravity's CLI (agy 1.5 or later), on the desk's own Google login ([agents]); Gemini CLI no longer
+# serves Google AI Pro and Ultra logins (2026-06-18). Each model comes in Low / Medium / High / XHigh, and `agy models`
+# lists what your account may use. Desk calls run as an agent with no tools of Antigravity's (web = true: web search
+# only), so its file, command and browser tools stay out.
+[providers.gemini_hydrogen]
+kind = "antigravity"
+model = "gemini-4-hydrogen"
+label = "Gemini 4 Hydrogen"
+
+[providers.gemini_hydrogen_web]
+kind = "antigravity"
+model = "gemini-4-hydrogen"
+web = true
+label = "Gemini 4 Hydrogen · 联网"
 
 # DeepSeek retired deepseek-chat / deepseek-reasoner on 2026-07-24. Thinking is on by default (effort high).
 [providers.deepseek]
@@ -118,6 +139,17 @@ base_url = "https://api.openai.com/v1"
 api_key_env = "OPENAI_API_KEY"
 vendor = "gpt"
 label = "GPT-6.3-Astra · API"
+
+# Gemini's API, billed per call with a key from Google AI Studio. Its OpenAI-compatible endpoint takes reasoning_effort
+# low / medium / high / xhigh; Gemini 4 always thinks.
+[providers.gemini_api]
+kind = "openai_compat"
+model = "gemini-4-hydrogen"
+label = "Gemini 4 Hydrogen · API"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+api_key_env = "GEMINI_API_KEY"
+vendor = "gemini"
+efforts = ["low", "medium", "high", "xhigh"]
 
 [org]
 # Claude Fable 5.2 needs separately purchased usage credits on the user's subscription (2026-12-12), so Opus 5.5 holds

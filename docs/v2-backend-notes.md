@@ -289,3 +289,87 @@
 - Codex 和 Gemini 用它们自己 CLI 的登录，研究台不保存它们的凭据，所以没有“更换”“删除”。新增 `Provider.check_login()`：让模型在最低档回复一个词。`POST /api/providers/{id}/test` 对这两种来源调用它，对其他来源照旧调用 `check_key()`。
   - `test_keystore` 原来断言 Codex 的测试返回 422，改动后它真调用了一次 Codex。现在改成打桩，测试不会再碰真模型。
 - UI：模型来源从“组织”页移到单独的 `#/sources` 页（侧栏“组织”下面一项，图标 `I.plug`）。密钥相关操作和“重新检测”做完后，重新渲染所在的那一页（`rerender()`）。
+
+## 研究台专用的 CLI 登录：智能体接入层第一阶段（2026-12-13）
+
+参照 T3 Code 和 Orca 的做法，研究台不再借用你自己的 Claude Code 和 Codex 登录，也不再收 `claude setup-token` 令牌。改由 CLI 自己登录到研究台的文件夹，研究台只问状态、开登录窗口、跑退出命令，不碰凭据。
+
+- **`desk/agents.py`（新）**：
+  - 文件夹：`data/agents/claude` 作为 `CLAUDE_CONFIG_DIR`，`data/agents/codex` 作为 `CODEX_HOME`，第一次用时建立。Codex 的文件夹里写一个 `config.toml`，只有 `cli_auth_credentials_store`。默认 `auto`：能用 Windows 凭据管理器时存在那里，否则存成文件。可以用 `[agents] codex_credentials` 改成 `keyring` 或 `file`。
+  - 实测：`codex login`、`logout`、`login status` 和 app-server 都读这个文件（写一个无效值，它们都报配置错误），而它们的 `-c` 已标为弃用，所以只给 `codex exec` 传 `-c cli_auth_credentials_store=...`，因为研究台调用 exec 时加了 `--ignore-user-config`。
+  - `env(kind, base)`：在 `procs.child_env()` 的基础上指向研究台的文件夹。`Provider.child_env()`、沙盒自检（`sandbox._probe`）和执行端的运行器（`engineer.execute`）都用它，所以 Codex 的沙盒设置（`.sandbox` 等）也在研究台的文件夹里。实测 MXC 的只读和执行端两项自检在这个文件夹下都通过，各约 4 秒，不需要管理员权限。
+  - `status(kind, binary)`：
+    - Claude 用 `claude auth status --json`，约 1.7 秒。
+    - Codex 用 app-server 的 `initialize` 加 `account/read`，返回邮箱和 ChatGPT 套餐，约 1.7 秒。app-server 只在标准输入开着时回答，所以用新增的 `procs.talk()` 一边写一边读，读到答复就结束进程，进程也放在 job object 里。app-server 不可用时退回 `codex login status`。
+    - 结果缓存 5 分钟，同一个 CLI 一次只查一次。登录窗口关闭、退出登录和“重新检测”会清掉缓存（`forget()`）。
+    - 清缓存时开始的旧查询不会写回结果（`_GEN`）。“重新检测”只接受在它之后存的结果（`_ORDER` 计数）。不用时间戳比较，因为 Windows 上 `time.monotonic()` 约 16 毫秒才跳一次，测试里就暴露了这个问题。
+  - `start_signin(kind, binary)`：用 `CREATE_NEW_CONSOLE` 开一个控制台窗口，运行 `python -m desk.signin <标题> -- <登录命令>`。Claude 的命令是 `claude auth login --claudeai`，Codex 是 `codex login`。窗口尽量脱离服务所在的 job（`CREATE_BREAKAWAY_FROM_JOB`，失败就不脱离），也不放进研究台的 job object，免得关 job 时连 CLI 打开的浏览器一起关掉。每个 CLI 同时只开一个窗口。`signin_state()` 发现窗口关闭时调用 `on_change` 钩子：`providers` 借此清掉这个 CLI 的“未通过测试”标记。
+  - `logout(kind, binary)`：运行 CLI 自己的 `auth logout` 或 `logout`，再查一次状态确认。
+  - `manual_command()`：一条 PowerShell 命令，在你自己的终端里做同样的登录。用于登录窗口没出现的时候。
+- **`desk/signin.py`（新）**：登录窗口里运行的小脚本，只用标准库。它说明登录会保存在哪里，然后运行登录命令。成功后显示“登录完成”，3 秒后关闭；失败时等你按回车，方便看清原因。研究台只看它的退出码。
+- **`providers.py`**：
+  - `secret` 只剩 API 来源。新增 `managed`，指 `claude_cli` 和 `codex`。
+  - `group`：一次测试会连带标记的来源。同一个 CLI 的来源共用一个登录（`login:<kind>`），同一个环境变量的 API 来源共用一把密钥（`key:<env>`）。`_FAILED` 和 `_remember` 都按它来。
+  - `available()`：CLI 来源看 `agents.status`。Claude 没有专用登录但有旧令牌时，仍算可用，标“可用（旧令牌）”。
+  - `child_env()`：CLI 来源只有 `procs.child_env()` 加上研究台的文件夹，不再保留 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`OPENAI_API_KEY`、`CODEX_API_KEY`，研究台的调用不会改按 API 计费。旧令牌只在 Claude 没有专用登录时放进 claude 子进程（`legacy_token()`）。
+  - `check_login()` 也管 Claude，沿用原来的错误分类：登录无效时整组标记；套餐外的模型（要另买用量额度）只标这一个；额度用完只是暂时的，不标。没登录时直接返回，不调用模型。Codex 的测试证明登录无效时，也整组标记。
+  - `describe()` 带 `login`，见上文 v2-design 1.1。去掉了 `key_kind`、`setup` 和 `setup_command()`。
+- **接口**：
+  - `POST /api/providers/{id}/login`：开登录窗口。已经开着时返回 409。
+  - `GET /api/providers/{id}/login`：登录窗口和登录状态。
+  - `POST /api/providers/{id}/logout`：有专用登录就退出它；没有就删除保存的旧令牌；令牌来自环境变量时说明删不掉。
+  - `PUT /api/providers/{claude}/key` 改为 422，不再收新令牌。`DELETE` 仍可删旧令牌。
+  - `/test` 对所有 CLI 来源调用 `check_login()`。
+- **界面（模型来源页）**：
+  - Claude 和 GPT 组最上面各有一条登录栏（`accountBar`）：状态、套餐、邮箱，以及“登录”或“切换账号”“退出登录”。登录窗口开着时，每 2 秒查一次状态，最多 15 分钟，再次打开页面会接着查；这时也显示在自己 PowerShell 里登录的命令。
+  - 退出前确认，有工作正在用这个 CLI 时会提醒。
+  - 旧令牌只在登录栏里出现：没有专用登录时显示“正在用旧的登录令牌”；有了专用登录，提示可以删除它。
+  - 卡片上只剩“测试”。原来填写令牌的对话框和 `copy-setup` 删掉了。
+- **额度面板**：Codex 的额度仍读你自己的 `~/.codex/sessions`，标注改为“来自你自己的 Codex CLI 缓存”。研究台的调用加了 `--ephemeral`，不留会话，所以只有研究台登录的是同一个 ChatGPT 账户时，这些额度才代表研究台的。
+- **测试**：新增 `tests/test_agents.py`，8 项：文件夹和环境、Claude 状态解析与缓存、Codex app-server、自己终端里的命令、登录窗口、退出登录、接口、登录窗口脚本。全部打桩，不启动 claude 或 codex：没打桩的进程调用会直接让测试失败。`test_keystore` 里的旧令牌测试改写成“登录之前用旧令牌，登录之后不再用”。`test_backend` 把登录状态打桩成已登录，并检查 Codex 的 `CODEX_HOME`。共 89 项。
+- **第二阶段（未做）**：用 Codex app-server 和 Claude 的流式会话做常驻连接，接 ACP，以及从研究台自己的 Codex 登录读额度（`account/rateLimits/read`）。
+
+
+## Antigravity 接入，替换 Gemini CLI（2026-12-13）
+
+Gemini CLI 从 2026-06-18 起不再服务 Google AI Pro / Ultra 账户的登录，所以 Gemini 改从 Antigravity 的命令行工具接入（agy 1.5.30）。
+
+- **实测的 agy 行为**：
+  - `agy -p` 只从参数取提示词，不读标准输入。所以改用 `--input-format stream-json --output-format stream-json`，标准输入写一行 `{"event":"user","message":{"content":"…"}}`。15 万字符的一行也能读。管道下的 print 模式不会卡住（v1.5.30）。
+  - 结果在 `result` 事件里：`status`（SUCCESS / ERROR）、`response`、`error`、`conversation_id`、`usage`。一句话的提示词也有约 1.1 万输入 token 的固定开销。
+  - 档位写在模型名里：`agy models` 列出 `gemini-4-hydrogen-low` / `medium` / `high` / `xhigh`（这个账户只有 Hydrogen）。模型名不认识时退出码 1，result 里写 “invalid model selection”。
+  - 没有指定登录位置的参数。登录在 `~/.gemini/antigravity-unified-session`，和 Antigravity 应用、IDE 共用。把 `USERPROFILE`、`HOME` 指向别的文件夹后，`agy login --status` 报未登录，也读不到原来的登录。所以研究台给 agy 一个自己的家目录 `data/agents/antigravity`。
+  - 没登录时调用：标准错误里打出 Google 登录链接，result 的 `error` 是 “authentication failed or timed out”，退出码 1。`agy usage`、`agy models` 报 “Please sign in”。
+  - 工具：agy 的智能体自带读写文件、运行命令、浏览器、网页搜索、子智能体等工具。权限规则（`动作(目标)`，动作有 command、read_file、write_file、read_url、mcp、execute_url、download_url、unsandboxed）能拒绝文件和命令，但管不到 `search_web`。只有自定义智能体的 `tools` 列表能去掉它：`tools: []` 时模型说没有搜索工具，只列 `search_web` 时能搜索。`read_url_content` 列进去也用不上（模型说没有这个工具），所以联网卡片只开搜索。写一个不存在的工具名会报 “tool … not found in registry” 并退出。
+  - 每次运行都存一段对话：`conversations/<id>.db`（约 470 KB）和 `brain/<id>/`，外加 `log/cli-*.log`（约 18 KB）和 `implicit/*.pb`；`conversation_summaries.db` 每次长约 3 KB。没有不存对话的参数。`agy conversations clean --yes <id…>`（选项要写在 id 前面）只删 .db，留下 brain 文件夹。
+- **`desk/agents.py`**：
+  - 新 kind `antigravity`：文件夹 `data/agents/antigravity` 作为 agy 的 `USERPROFILE` 和 `HOME`。CLI 名 Antigravity，账户 Google。
+  - `home()` 写两个全局智能体定义和一份设置，内容没变就不重写：
+    - `.gemini/config/agents/research-desk.md`：`tools: []`；`research-desk-web.md`：只有 `search_web`。两个都是 `mainAgent: true`、`subagent: false`、`commandExecutionPolicy: "off"`；description 加了引号，免得冒号破坏 YAML。
+    - `.research-desk/settings.json`：`toolPermission: "strict"`、`allowNonWorkspaceAccess: false`，拒绝七种动作。
+    - `agy_args(web)` 给出 `--agent` 和 `--settings`。
+  - `status()`：`agy login --status`（约 2 秒，退出码 0 表示已登录，邮箱从输出里取），再带上 `models`（`agy models`，约 6 秒，缓存 30 分钟）。
+  - `usage()`：`agy usage --json` 的 `command.data.groups`，缓存 2 分钟，同时只查一次；研究台每次调用后清掉缓存（`usage_changed()`）。
+  - `drop_conversation(id)`：调用结束后删这次的 `conversations/<id>.db*` 和 `brain/<id>/`；id 只接受字母、数字和连字符。`prune()`：查登录状态时顺便清掉研究台文件夹里超过一天的对话、brain、日志和 implicit，一小时最多一次。两者都不跟随链接或 junction。
+  - `manual_command()`：`$h = $env:USERPROFILE; try { …; & agy login } finally { $env:USERPROFILE = $h }`。不能像另外两个那样 `Remove-Item Env:USERPROFILE`。
+  - 登录窗口的环境里加了 `RESEARCH_DESK_LOGIN_DIR` 和 `RESEARCH_DESK_LOGIN_CLI`。`signin.py` 用它们说明登录存在哪里、哪个 CLI 不受影响，不再从 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 去猜。
+- **`providers.py`**：
+  - 去掉 `gemini_cli`。`find_agy_bin()`：先看配置的 `bin`，再看 PATH 里的 `agy`，最后是 `%LOCALAPPDATA%\agy\bin\agy.exe`（PATH 是安装器加的，安装前启动的服务看不到）。
+  - `_cli()` 的 agy 分支：`--input-format stream-json --output-format stream-json --model <模型>-<档位> --agent research-desk[-web] --settings <文件> --disable-slash-commands`。系统提示和提示词合成一条消息。工作目录是空的临时文件夹，不是登录所在的家目录。解析 `init` 和 `result` 事件；不是 SUCCESS 时用 agy 自己的 `error` 报错，不用标准错误里的登录链接。
+  - 档位：low、medium、high、xhigh，max 和 ultra 按 xhigh；岗位没设档位时用 `reasoning`，默认 high。`agy models` 里只有不带档位的模型名时，直接用这个名字。`EFFORT_NAMES["gemini"]` 是 Low / Medium / High / XHigh，Gemini API 卡片也用它。
+  - `available()`：已登录，但 `agy models` 里没有这张卡片的模型（任何档位都没有）时，只这张卡片不可用，原因里列出能用的模型。
+  - `check_login()`：额度用完（rate limit、quota、RESOURCE_EXHAUSTED、429）时显示“登录有效，但额度暂时用完了”，不做标记，Codex 也这样处理；登录无效时整组标记；agy 说模型无效时只标这一张。`_AUTH` 加了 “not signed in”。
+  - `check_key()`：Gemini 的兼容接口把模型列成 `models/<id>`，比较前去掉这个前缀。
+  - `gemini_usage()`：给侧栏的额度面板用。
+- **`quota.py`**：`gemini_quota()` 取名字或说明里带 Gemini 的那一组（Antigravity 也提供别家模型，各自一组）。`weekly` 窗口放进“本周”，带 hour 或 5h 的放进“5 小时”。`vendors(…, gemini=)` 的来源写“来自研究台的 Antigravity 登录”。界面里 Gemini 没有 5 小时窗口时不显示那一行。
+- **配置**：`[providers.gemini]` 换成 `gemini_hydrogen` 和 `gemini_hydrogen_web`（kind `antigravity`）。新增 `gemini_api`：`openai_compat`，`https://generativelanguage.googleapis.com/v1beta/openai`，`GEMINI_API_KEY`，efforts 为 low 到 xhigh。
+- **界面**：删掉 Gemini CLI 的 `loginRow`。Antigravity 用通用的登录栏。“模型来源”页的说明相应改了。
+- **实测**（用你自己的 agy 登录，在临时文件夹里跑，跑完删掉对话）：研究台写的两个智能体都能被 `agy agents` 识别。按研究台的完整命令行各跑一次：research-desk 回答 “NO-TOOL”（没有工具）；research-desk-web 调用了 search_web，并答对了。
+- **测试**：`test_agents.py` 新增 5 项：文件夹与环境、状态、模型与额度、调用、错误与测试按钮、清理。登录窗口、退出登录、接口和登录窗口脚本的测试也覆盖了 Antigravity。所有测试都把 `find_agy_bin` 打桩，不会找到本机的 agy。共 94 项。
+
+## 模型来源页的卡片标签（2026-12-13）
+
+- 登录栏下面的卡片（`p.login` 有值，即 Claude Code、Codex、Antigravity 的来源）去掉“智能体 CLI”标签和“用研究台的 … 登录”那一行：登录栏已经说明它们共用哪个登录。
+- “测试”移到卡片标题行的右边（`agentTest()`，只在研究台已登录或还在用旧令牌时出现；用旧令牌时写在按钮的提示里）。标题行下面照旧显示上次测试的结果，或登录有效但这个模型用不了的原因（`agentRow()`）。
+- API 来源的标签从“API”改成“API · 按调用计费”。“联网”标签不变。没有登录栏的 CLI 来源（现在没有）仍标“智能体 CLI”。
+- 样式：`.prov .pv .l .grow` 撑开标题行，`.prov .pv .l .btn` 不跟着标题加粗。

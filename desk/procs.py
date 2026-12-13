@@ -155,6 +155,26 @@ def child_env(keep=(), **extra: str) -> dict[str, str]:
     return env
 
 
+@contextmanager
+def talk(args: list[str], *, env: dict[str, str]):
+    """A child the caller talks to over its pipes while it runs (Codex's app-server). It sits in a job object like
+    run()'s children and is killed with everything it started when the block ends."""
+    child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             creationflags=NO_WINDOW, start_new_session=os.name != "nt", env=env)
+    with _LOCK:
+        _attach_job(child)
+    try:
+        yield child
+    finally:
+        for pipe in (child.stdin, child.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass
+        _kill(child)
+        _release_job(child)
+
+
 def owners() -> set[str]:
     with _LOCK:
         return set(_CHILDREN)

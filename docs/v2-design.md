@@ -33,13 +33,13 @@ v1 是一条固定流水线：研究总监 → 取证 → 专家 → 多空 → 
 | `anthropic_api` | Anthropic Messages API | `model`、`api_key_env`（默认 `ANTHROPIC_API_KEY`）、`base_url` 可选 |
 | `codex` | Codex CLI `codex exec` | `model`、`reasoning`、`search = true`（联网）、`sandbox = "read-only" \| "workspace-write"`、`network = true`（workspace-write 时允许联网） |
 | `openai_compat` | 任何 OpenAI 兼容的 `/chat/completions`，如 OpenAI、DeepSeek、通义千问、Kimi、智谱 | `base_url`、`model`、`api_key_env`、`vendor`、`reasoning`（可选，作为 `reasoning_effort` 发送） |
-| `gemini_cli` | Google Gemini CLI `gemini -p` | `model`（空 = CLI 默认）、`bin` |
+| `antigravity` | Antigravity CLI `agy`，stream-json 模式，提示词从标准输入传 | `model`（如 `gemini-4-hydrogen`，档位拼在后面成为 `gemini-4-hydrogen-high`）、`web = true`（只开网页搜索）、`reasoning`（岗位没设档位时用，默认 high）、`bin`（空 = PATH 里的 agy，或 `%LOCALAPPDATA%\agy\bin\agy.exe`） |
 
 厂商 id：`claude`、`gpt`、`gemini`、`deepseek`、`qwen`、`kimi`、`glm`、`other`。
 
 每个来源要回答：
-- 是否可用及原因（缓存。同一个 bin 的 claude_cli 只探测一次，各个模型共享结果；codex 用 `codex login status`；API 类只检查有没有密钥，不联网。用户在“组织”页点“测试”时才请求厂商的 `/models`，确认密钥有效、配置的模型名在列表里）。
-- `how_to_enable`：不可用时告诉用户怎么启用的一句中文，例如“在终端运行 claude setup-token 得到登录令牌，填进「模型来源」页的 Claude 卡片”。可以在界面里填秘密的来源（API 来源和 `claude_cli`）在 `describe()` 里带 `key`（是否已设、来源、结尾 4 位）和 `key_kind`（`key` 或 `token`）；`claude_cli` 另带 `setup`，即带 `claude.exe` 完整路径、可以直接粘贴运行的 `setup-token` 命令。
+- 是否可用及原因。`claude_cli`、`codex` 和 `antigravity` 用研究台专用的登录（`desk/agents.py`）：研究台问 CLI 自己有没有登录（`claude auth status --json`；Codex app-server 的 `account/read`，失败时用 `codex login status`；`agy login --status`，再用 `agy models` 看这个账户能用哪些模型，缓存 30 分钟），结果按 CLI 缓存 5 分钟，同一个 CLI 的各个模型共享。Antigravity 的账户用不了某张卡片的模型时，只有那张卡片不可用。API 类只检查有没有密钥，不联网。用户在“模型来源”页点“测试”时，API 来源才请求厂商的 `/models`，确认密钥有效、配置的模型名在列表里；CLI 来源让模型回复一个词。
+- `how_to_enable`：不可用时告诉用户怎么启用的一句中文，例如“在「模型来源」页点「登录」，用你的 Claude 账户登录研究台”。API 来源在 `describe()` 里带 `key`（是否已设、来源、结尾 4 位）；CLI 来源带 `login`（是否登录、方式、套餐、邮箱、旧令牌、登录窗口的状态，以及在自己终端里登录的命令）。
 
 **配置合并**：`settings()` 以 `config.example.toml` 为底，再深度合并用户的 `config.toml`。这样新增的来源和 `[org]` 默认值会自动出现，用户改过的值保持不变。v1 的 `[roles]` 段不再使用；有它也忽略。
 
@@ -326,7 +326,7 @@ v1 是一条固定流水线：研究总监 → 取证 → 专家 → 多空 → 
 
 - `PUT /api/org/{position} {"holder": "gpt_sol", "backups": []}`：修改组织设置，返回更新后的岗位。
 - `POST /api/providers/refresh`：重新探测所有来源。
-- `agent: true` 表示 CLI 智能体（claude_cli、codex、gemini_cli），`false` 表示纯 API。
+- `agent: true` 表示 CLI 智能体（claude_cli、codex、antigravity），`false` 表示纯 API。
 
 ### 7.4 项目
 

@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
-from desk import config, keystore, providers
+from desk import agents, config, keystore, providers
 
 
 ENV = "DEEPSEEK_API_KEY"
@@ -38,6 +38,12 @@ class KeystoreTest(unittest.TestCase):
         self.enterContext(patch.object(providers, "_CACHE", {}))
         self.enterContext(patch.object(providers, "_REGISTRY", {}))
         self.enterContext(patch.object(providers, "_FAILED", {}))
+        # The desk's own CLI logins (agents.py), stubbed: no test starts claude or codex to ask.
+        self.login = {"claude_cli": False, "codex": False, "antigravity": False}
+        self.enterContext(patch.object(providers, "find_agy_bin", return_value=None))  # never this computer's agy
+        self.enterContext(patch.object(agents, "status", side_effect=lambda kind, binary, refresh=False: dict(
+            agents.signed_out(), signed_in=bool(binary) and self.login[kind])))
+        self.enterContext(patch.object(agents, "_SIGNIN", {}))
         self.enterContext(patch.dict(os.environ))
         os.environ.pop(ENV, None)
         self.open = self.enterContext(patch("urllib.request.urlopen", side_effect=AssertionError("unexpected request")))
@@ -207,59 +213,79 @@ class KeystoreTest(unittest.TestCase):
         providers.key_changed(ENV)
         self.assertTrue(flash.available()[0] and pro.available()[0])
 
-    def test_claude_login_token(self):
+    def test_claude_legacy_token_until_the_desk_signs_in(self):
         reg = providers.registry()
         opus, fable, codex = reg["claude_opus"], reg["claude_fable"], reg["gpt_sol"]
         env, good = providers.CLAUDE_TOKEN_ENV, "sk-ant-oat01-unit-test-" + "0" * 24
+        claude_home, codex_home = str(config.DATA.resolve() / "agents" / "claude"), str(config.DATA.resolve() / "agents" / "codex")
         calls = []
 
         def run(cmd, **kw):
             calls.append((cmd, kw))
-            if cmd[1:3] == ["auth", "status"]:
-                return Mock(returncode=0, stdout=b'{"loggedIn": false}', stderr=b"")
-            ok = (kw.get("env") or {}).get(env) == good
+            ok = (kw.get("env") or {}).get(env) == good or self.login["claude_cli"]
             line = {"type": "result", "is_error": not ok,
                     "result": "OK" if ok else "Invalid API key · Please run /login"}
             return Mock(returncode=0 if ok else 1, stdout=json.dumps(line).encode() + b"\n", stderr=b"")
 
         with patch.object(providers.Provider, "binary", return_value="claude-fixture"), \
-                patch.object(providers.procs, "run", side_effect=run):
-            self.assertFalse(opus.available()[0])
+                patch.object(providers.procs, "run", side_effect=run), \
+                patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fixture-anthropic", "OPENAI_API_KEY": "fixture-openai",
+                                        "DEEPSEEK_API_KEY": "fixture-deepseek"}):
+            self.assertEqual(opus.available(), (False, opus.how_to_enable))
             d = opus.describe()
-            self.assertEqual((d["key_kind"], d["key"]["set"]), ("token", False))
-            self.assertEqual(d["setup"], '& "claude-fixture" setup-token')
+            self.assertEqual((d["key"], d["login"]["using"], d["login"]["legacy"], d["login"]["signed_in"]),
+                             (None, None, None, False))
+            self.assertEqual(opus.check_login()["message"], "研究台还没有登录 Claude Code：在「模型来源」页点「登录」。")
+            self.assertEqual(calls, [])  # nothing to test yet: no model call
+            # A token saved the old way (claude setup-token) keeps working until the desk has its own login.
             keystore.save(env, good)
             providers.key_changed(env)
-            self.assertTrue(opus.available()[0] and fable.available()[0])
+            self.assertEqual(opus.available(), (True, "可用（旧令牌）"))
+            login = opus.describe()["login"]
+            self.assertEqual((login["using"], login["legacy"]["source"], login["legacy"]["tail"]), ("legacy", "saved", good[-4:]))
             self.assertEqual(opus.complete("hi"), "OK")
-            self.assertTrue(calls[-1][1]["env"][env] == good)
+            child = calls[-1][1]["env"]
+            # Only this child gets the token; Claude runs against the desk's own folder and never sees an API key.
+            self.assertEqual((child[env] == good, child["CLAUDE_CONFIG_DIR"], "ANTHROPIC_API_KEY" in child),
+                             (True, claude_home, False))
             self.assertNotIn(env, os.environ)
-            with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture-deepseek", "OPENAI_API_KEY": "fixture-openai"}), \
-                    self.assertRaises(providers.ProviderError):
+            with self.assertRaises(providers.ProviderError):
                 codex._cli("codex-fixture", "x", "", None, None)
             codex_env = calls[-1][1]["env"]
-            # Codex never gets the Claude token or another vendor's key; it keeps its own OpenAI key.
-            self.assertEqual((env in codex_env, "DEEPSEEK_API_KEY" in codex_env, codex_env.get("OPENAI_API_KEY")),
-                             (False, False, "fixture-openai"))
-            self.assertEqual(opus.check_key(), dict(ok=True, message="令牌有效，Claude Opus 5.5 可以使用。", models=[]))
+            # Codex gets neither the Claude token nor any API key, its own included: only the desk's Codex login.
+            self.assertEqual((env in codex_env, "DEEPSEEK_API_KEY" in codex_env, "OPENAI_API_KEY" in codex_env,
+                              codex_env["CODEX_HOME"]), (False, False, False, codex_home))
+            self.assertIn('cli_auth_credentials_store="auto"', calls[-1][0])
+            self.assertEqual(opus.check_login(), dict(ok=True, message="旧令牌有效，Claude Opus 5.5 可以使用。", models=[]))
+            self.assertEqual(calls[-1][0][calls[-1][0].index("--effort") + 1], "low")  # the test costs a sliver
             # A rejected token: Claude's own error text is kept, and every Claude source is marked unusable.
             keystore.save(env, good[:-1] + "1")
             providers.key_changed(env)
-            result = opus.check_key()
+            result = opus.check_login()
             self.assertFalse(result["ok"])
-            self.assertEqual(result["message"], "令牌无效或已过期：Invalid API key · Please run /login")
+            self.assertEqual(result["message"], "旧令牌无效或已过期：Invalid API key · Please run /login")
             self.assertFalse(fable.available()[0])
             self.assertTrue(codex.name not in providers._FAILED)
+            # The desk signs in to Claude Code: the old token is no longer handed to Claude, and the marks go.
+            self.login["claude_cli"] = True
+            agents._changed("claude_cli")
+            self.assertEqual(fable.available(), (True, "可用"))
+            self.assertEqual(opus.complete("hi"), "OK")
+            self.assertNotIn(env, calls[-1][1]["env"])
+            self.assertEqual(opus.check_login()["message"], "登录有效，Claude Opus 5.5 可以使用。")
+            self.assertEqual(opus.describe()["login"]["using"], "desk")
         from desk import server
-        body = server.put_provider_key("claude_fable", server.ProviderKey(key=good))
-        self.assertEqual(body["provider"]["key_kind"], "token")
+        with self.assertRaises(HTTPException) as err:  # new tokens are no longer taken
+            server.put_provider_key("claude_fable", server.ProviderKey(key=good))
+        self.assertEqual(err.exception.status_code, 422)
+        body = server.delete_provider_key("claude_fable")  # the old one may be deleted
+        self.assertIsNone(keystore.get(env))
         self.assertIn("claude_opus", body["shared"])
         self.assertNotIn("gpt_sol", body["shared"])
 
     def test_claude_model_outside_subscription(self):
         reg = providers.registry()
         fable, opus, sonnet = reg["claude_fable"], reg["claude_opus"], reg["claude_sonnet"]
-        env, token = providers.CLAUDE_TOKEN_ENV, "sk-ant-oat01-unit-test-" + "1" * 24
         replies = {"claude-fable-5-2": "Fable 5.2 requires usage credits. Switch to another model, or manage usage "
                                        "credits at https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue.",
                    "claude-sonnet-5-5": "Claude AI usage limit reached. Your limit will reset at 5pm."}
@@ -269,25 +295,22 @@ class KeystoreTest(unittest.TestCase):
             line = {"type": "result", "is_error": bool(said), "result": said or "OK"}
             return Mock(returncode=1 if said else 0, stdout=json.dumps(line).encode() + b"\n", stderr=b"")
 
-        keystore.save(env, token)
-        providers.key_changed(env)
+        self.login["claude_cli"] = True
         with patch.object(providers.Provider, "binary", return_value="claude-fixture"), \
                 patch.object(providers.procs, "run", side_effect=run):
-            result = fable.check_key()
+            result = fable.check_login()
             self.assertFalse(result["ok"])
-            self.assertTrue(result["message"].startswith("令牌有效，但 Claude Fable 5.2 要用另外购买的用量额度"))
-            # Only the model billed outside the subscription is unusable; the token itself is fine.
+            self.assertTrue(result["message"].startswith("登录有效，但 Claude Fable 5.2 要用另外购买的用量额度"))
+            # Only the model billed outside the subscription is unusable; the login itself is fine.
             self.assertFalse(fable.available()[0])
             self.assertTrue(opus.available()[0])
-            self.assertTrue(opus.check_key()["ok"])
+            self.assertTrue(opus.check_login()["ok"])
             self.assertFalse(fable.available()[0])  # a passing test on another model does not clear it
-            limited = sonnet.check_key()
-            self.assertEqual(limited["message"], "令牌有效，但额度暂时用完了：Claude AI usage limit reached. "
+            limited = sonnet.check_login()
+            self.assertEqual(limited["message"], "登录有效，但额度暂时用完了：Claude AI usage limit reached. "
                                                  "Your limit will reset at 5pm.")
             self.assertTrue(sonnet.available()[0])  # a used-up quota is temporary: nothing is marked
-        providers.key_changed(env)  # a new token clears the mark
-        with patch.object(providers.Provider, "binary", return_value="claude-fixture"), \
-                patch.object(providers.procs, "run", side_effect=run):
+            agents._changed("claude_cli")  # signing in again (another account, say) clears the mark
             self.assertTrue(fable.available()[0])
 
     def test_check_anthropic(self):
@@ -361,9 +384,10 @@ class KeystoreTest(unittest.TestCase):
         self.assertFalse(body["provider"]["key"]["set"])
         self.assertFalse(self.provider.available()[0])
         for method in ("PUT", "DELETE", "POST"):
-            for pid, expected, detail in [("unknown", 404, "没有这个模型来源"), ("gpt_sol", 422, "这个来源用本机登录，没有 API 密钥可填。")]:
+            for pid, expected, detail in [("unknown", 404, "没有这个模型来源"),
+                                          ("gpt_sol", 422, "这个来源用研究台专用登录，没有 API 密钥可填：在「模型来源」页点「登录」。")]:
                 if (method, pid) == ("POST", "gpt_sol"):
-                    continue  # Codex keeps its own login: its test button asks the model instead (below)
+                    continue  # Codex signs in on its own: its test button asks the model instead (below)
                 self.assertEqual(request(method, pid, {"key": KEY} if method == "PUT" else None),
                                  (expected, {"detail": detail}))
         passed = {"ok": True, "message": "登录有效，GPT-6.2-Sol 可以使用。", "models": []}
